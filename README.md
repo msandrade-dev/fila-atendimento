@@ -168,6 +168,30 @@ Essas funcionalidades poderão ser avaliadas em versões futuras.
 
 Tema Material 3 com esquema de cores baseado na cor índigo.
 
+### Identidade visual
+
+A identidade oficial do produto é **Atendimento Smart**, com o slogan “Filas organizadas. Atendimento eficiente.” A marca representa três pessoas conectadas por uma curva, simbolizando organização e fluxo de atendimento.
+
+Paleta institucional:
+- Petróleo: `#023047`
+- Turquesa: `#06B6D4`
+- Cinza-azulado: `#64748B`
+- Branco quente: `#F8FAFC`
+
+A tipografia preferencial é **Inter**, com Roboto ou sans-serif do sistema como alternativas.
+
+![Logomarca horizontal do Atendimento Smart](assets/brand/logo-horizontal.svg)
+
+- [Manual de identidade visual](docs/identidade-visual/MANUAL_IDENTIDADE_VISUAL.md)
+- [Logomarca horizontal (SVG)](assets/brand/logo-horizontal.svg)
+- [Logomarca vertical (SVG)](assets/brand/logo-vertical.svg)
+- [Ícone do aplicativo (SVG)](assets/brand/app-icon.svg)
+- [Ícone do aplicativo (PNG, 512 × 512)](assets/brand/app-icon-512.png)
+- [Prancha de referência (SVG)](assets/brand/brand-board.svg)
+- [Prancha de referência (PNG)](assets/brand/brand-board.png)
+
+Os tokens e o tema Flutter de referência estão em `lib/theme/atendimento_smart_theme.dart`. Eles ainda não foram aplicados globalmente; a interface atual mantém o esquema índigo existente. O ícone PNG foi preparado em 512 × 512 a partir do arquivo fornecido.
+
 Os pacotes `signals` e `signals_flutter` continuam ativos para o estado reativo da fila. A interface atual demonstra localmente status, posição e indicação derivada da vez do ticket.
 
 A implementação atual utiliza:

@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 760" width="700" height="760" role="img" aria-labelledby="title desc">
+  <title id="title">Atendimento Smart — Versão Vertical</title>
+  <desc id="desc">Símbolo de três pessoas centralizado acima do nome Atendimento Smart e do slogan oficial.</desc>
+  <defs>
+    <linearGradient id="flow-v" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#023047" stop-opacity="0.85" />
+      <stop offset="35%" stop-color="#06B6D4" />
+      <stop offset="100%" stop-color="#22D3EE" />
+    </linearGradient>
+  </defs>
+
+
+  <g transform="translate(88, 28) scale(1.02)">
+
+    <circle cx="136" cy="186" r="36" fill="#023047" />
+    <path d="M64 316 C64 264, 96 236, 136 236 C153 236, 168 242, 180 251 C166 271, 158 295, 156 320 L74 320 C68 320, 64 318, 64 316 Z" fill="#023047" />
+
+
+    <circle cx="376" cy="186" r="36" fill="#06B6D4" />
+    <path d="M448 316 C448 264, 416 236, 376 236 C359 236, 344 242, 332 251 C346 271, 354 295, 356 320 L438 320 C444 320, 448 318, 448 316 Z" fill="#06B6D4" />
+
+
+    <circle cx="256" cy="140" r="46" fill="#023047" />
+    <path d="M168 308 C172 242, 208 202, 256 202 C304 202, 340 242, 344 308 C344 314, 340 318, 334 318 L178 318 C172 318, 168 314, 168 308 Z" fill="#023047" />
+
+
+    <path d="M58 368 Q256 294 454 368" fill="none" stroke="url(#flow-v)" stroke-width="24" stroke-linecap="round" />
+  </g>
+
+
+  <text x="350" y="502" text-anchor="middle" font-family="Inter, Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="66" font-weight="700" letter-spacing="-1.5" fill="#023047">Atendimento</text>
+  <text x="350" y="584" text-anchor="middle" font-family="Inter, Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="84" font-weight="800" letter-spacing="-2" fill="#06B6D4">Smart</text>
+
+
+  <line x1="270" y1="618" x2="430" y2="618" stroke="#64748B" stroke-width="2" stroke-opacity="0.3" stroke-linecap="round" />
+
+
+  <text x="350" y="662" text-anchor="middle" font-family="Inter, Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="25" font-weight="500" fill="#64748B">Filas organizadas.</text>
+  <text x="350" y="698" text-anchor="middle" font-family="Inter, Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="25" font-weight="500" fill="#64748B">Atendimento eficiente.</text>
+</svg>
