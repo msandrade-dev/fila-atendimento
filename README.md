@@ -203,8 +203,8 @@ A implementação atual utiliza:
 Essa implementação tem finalidade demonstrativa e não representa o gerenciamento global da futura aplicação de filas.
 
 A infraestrutura inicial do backend, PostgreSQL e API REST está implementada. O CRUD
-de filas está disponível; tickets, autenticação e WebSocket ainda não fazem parte
-desta etapa.
+de filas e o módulo de tickets estão disponíveis; autenticação de atendentes e
+WebSocket ainda não fazem parte desta etapa.
 
 ### Backend local
 
@@ -224,8 +224,8 @@ npm run dev
 ```
 
 O arquivo `backend/.env` é local e ignorado pelo Git. O PostgreSQL utiliza o volume
-Docker `fila_atendimento_postgres_data`. As migrações criam `schema_migrations` e a
-tabela `queues`; nenhuma tabela de tickets é criada nesta etapa.
+Docker `fila_atendimento_postgres_data`. As migrações criam `schema_migrations`, a
+tabela `queues` e a tabela `tickets`; esta última guarda senhas, estados e hashes de tokens.
 
 Scripts principais do backend:
 
@@ -262,6 +262,9 @@ Endpoints disponíveis:
 - `GET /queues/:id`: consulta uma fila por UUID.
 - `PATCH /queues/:id`: atualiza `name`, `description` e/ou `status`.
 - `DELETE /queues/:id`: exclui uma fila sem tickets relacionados.
+- `POST /queues/:queueId/tickets`: entra em uma fila ativa e cria uma senha.
+- `GET /tickets/me`: consulta privadamente o ticket pelo token Bearer.
+- `POST /tickets/me/cancel`: cancela privadamente um ticket em estado `WAITING`.
 
 Uma fila possui `id`, `name`, `description`, `status`, `createdAt` e `updatedAt`.
 Os status possíveis são `ACTIVE` e `INACTIVE`; o padrão é `ACTIVE`. O nome é
@@ -276,14 +279,26 @@ Content-Type: application/json
 {"name":"Recepção","description":"Atendimento geral"}
 ```
 
+Exemplo de criação de ticket:
+
+```http
+POST /queues/11111111-1111-4111-8111-111111111111/tickets
+Content-Type: application/json
+
+{"customerName":"  Maria  "}
+```
+
+A resposta inclui `accessToken` uma única vez. Consultas e cancelamentos exigem
+`Authorization: Bearer <token>`; o backend nunca persiste ou retorna o token original,
+apenas seu hash SHA-256. O `customerName` é obrigatório, aparado e não pode ser vazio.
+
 As respostas de entrada inválida usam HTTP `400`, filas inexistentes usam `404`,
 tentativas de exclusão impedidas por tickets usam `409` e falhas inesperadas usam
 `500`, sem expor detalhes do PostgreSQL.
 
 A API escuta por padrão em `http://localhost:3000`. As rotas atuais usam `/queues`;
-`/api/v1` permanece reservado para a futura organização versionada da API. Quando a
-tabela de tickets for implementada, ela deverá referenciar `queues(id)` com
-`ON DELETE RESTRICT`.
+`/api/v1` permanece reservado para a futura organização versionada da API. A tabela
+de tickets referencia `queues(id)` com `ON DELETE RESTRICT`.
 
 No emulador Android, `localhost` aponta para o próprio emulador. Para acessar o
 computador hospedeiro, use `http://10.0.2.2:3000` no emulador Android padrão. Em um
@@ -689,3 +704,7 @@ Essas melhorias dependerão da avaliação das necessidades do produto e da evol
 ## Licença
 
 Este projeto ainda não possui uma licença definida.
+
+## Regras de nome, data, concorrência e token dos tickets
+
+As senhas dos tickets são independentes por fila e reiniciadas por data. A data de atendimento é calculada no fuso `America/Sao_Paulo` e armazenada como `DATE`; timestamps persistidos usam `TIMESTAMPTZ`. O número é protegido por bloqueio transacional da linha da fila e por unicidade em `(queue_id, service_date, ticket_number)`.

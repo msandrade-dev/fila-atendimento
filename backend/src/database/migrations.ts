@@ -21,6 +21,13 @@ const migrations: Migration[] = [
       'utf8',
     ),
   },
+  {
+    version: '003_create_tickets',
+    sql: readFileSync(
+      new URL('../../migrations/003_create_tickets.sql', import.meta.url),
+      'utf8',
+    ),
+  },
 ] as const;
 
 const MIGRATION_LOCK_KEY = 719_384_271;

@@ -7,11 +7,21 @@ import {
 } from './modules/queues/errors.js';
 import { registerQueueRoutes } from './modules/queues/routes.js';
 import type { QueueService } from './modules/queues/service.js';
+import {
+  TicketConflictError,
+  TicketQueueInactiveError,
+  TicketQueueNotFoundError,
+  TicketUnauthorizedError,
+  TicketValidationError,
+} from './modules/tickets/errors.js';
+import { registerTicketRoutes } from './modules/tickets/routes.js';
+import type { TicketService } from './modules/tickets/service.js';
 
 export interface AppDependencies {
   checkDatabase: () => Promise<void>;
   closeDatabase?: () => Promise<void>;
   queueService?: QueueService;
+  ticketService?: TicketService;
 }
 
 export function buildApp(dependencies: AppDependencies): FastifyInstance {
@@ -19,6 +29,10 @@ export function buildApp(dependencies: AppDependencies): FastifyInstance {
 
   if (dependencies.queueService) {
     registerQueueRoutes(app, dependencies.queueService);
+  }
+
+  if (dependencies.ticketService) {
+    registerTicketRoutes(app, dependencies.ticketService);
   }
 
   app.get('/', async () => ({
@@ -45,23 +59,6 @@ export function buildApp(dependencies: AppDependencies): FastifyInstance {
   }
 
   app.setErrorHandler((error, _request, reply) => {
-    const statusCode =
-      typeof error === 'object' &&
-      error !== null &&
-      'statusCode' in error &&
-      typeof error.statusCode === 'number'
-        ? error.statusCode
-        : undefined;
-
-    if (statusCode === 400) {
-      return reply.code(400).send({
-        error: {
-          code: 'BAD_REQUEST',
-          message: 'Requisição inválida',
-        },
-      });
-    }
-
     if (error instanceof ZodError) {
       return reply.code(400).send({
         error: {
@@ -79,6 +76,35 @@ export function buildApp(dependencies: AppDependencies): FastifyInstance {
     ) {
       return reply.code(error.statusCode).send({
         error: { code: error.code, message: error.message },
+      });
+    }
+
+    if (
+      error instanceof TicketValidationError ||
+      error instanceof TicketUnauthorizedError ||
+      error instanceof TicketQueueNotFoundError ||
+      error instanceof TicketQueueInactiveError ||
+      error instanceof TicketConflictError
+    ) {
+      return reply.code(error.statusCode).send({
+        error: { code: error.code, message: error.message },
+      });
+    }
+
+    const statusCode =
+      typeof error === 'object' &&
+      error !== null &&
+      'statusCode' in error &&
+      typeof error.statusCode === 'number'
+        ? error.statusCode
+        : undefined;
+
+    if (statusCode === 400) {
+      return reply.code(400).send({
+        error: {
+          code: 'BAD_REQUEST',
+          message: 'Requisição inválida',
+        },
       });
     }
 

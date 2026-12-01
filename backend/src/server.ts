@@ -7,6 +7,8 @@ import { runMigrations } from './database/migrations.js';
 import { checkDatabase, createDatabasePool } from './database/pool.js';
 import { QueueRepository } from './modules/queues/repository.js';
 import { QueueService } from './modules/queues/service.js';
+import { TicketRepository } from './modules/tickets/repository.js';
+import { TicketService } from './modules/tickets/service.js';
 
 type Signal = 'SIGINT' | 'SIGTERM';
 type SignalListener = () => void | Promise<void>;
@@ -100,6 +102,7 @@ export async function startServer(
       checkDatabase: () => checkDatabase(databasePool),
       closeDatabase: () => databasePool.end().then(() => undefined),
       queueService: new QueueService(new QueueRepository(databasePool)),
+      ticketService: new TicketService(new TicketRepository(databasePool)),
     });
 
     unregisterShutdownHandlers = registerShutdownHandlers(app);
