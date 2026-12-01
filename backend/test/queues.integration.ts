@@ -43,7 +43,12 @@ test(
       );
       assert.deepEqual(
         migrationResult.rows.map((row) => row.version),
-        ['001_schema_migrations', '002_create_queues', '003_create_tickets'],
+        [
+          '001_schema_migrations',
+          '002_create_queues',
+          '003_create_tickets',
+          '004_create_attendants_and_sessions',
+        ],
       );
 
       app = buildApp({

@@ -28,6 +28,16 @@ const migrations: Migration[] = [
       'utf8',
     ),
   },
+  {
+    version: '004_create_attendants_and_sessions',
+    sql: readFileSync(
+      new URL(
+        '../../migrations/004_create_attendants_and_sessions.sql',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  },
 ] as const;
 
 const MIGRATION_LOCK_KEY = 719_384_271;

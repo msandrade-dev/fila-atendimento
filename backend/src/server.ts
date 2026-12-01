@@ -9,6 +9,12 @@ import { QueueRepository } from './modules/queues/repository.js';
 import { QueueService } from './modules/queues/service.js';
 import { TicketRepository } from './modules/tickets/repository.js';
 import { TicketService } from './modules/tickets/service.js';
+import { AuthRepository } from './modules/auth/repository.js';
+import { AuthService } from './modules/auth/service.js';
+import { AttendantRepository } from './modules/attendants/repository.js';
+import { AttendantService } from './modules/attendants/service.js';
+import { QueueOperationsRepository } from './modules/operations/repository.js';
+import { QueueOperationsService } from './modules/operations/service.js';
 
 type Signal = 'SIGINT' | 'SIGTERM';
 type SignalListener = () => void | Promise<void>;
@@ -98,11 +104,20 @@ export async function startServer(
     const databasePool = pool;
     await dependencies.runMigrations(databasePool);
 
+    const attendantRepository = new AttendantRepository(databasePool);
     app = buildApp({
       checkDatabase: () => checkDatabase(databasePool),
       closeDatabase: () => databasePool.end().then(() => undefined),
       queueService: new QueueService(new QueueRepository(databasePool)),
       ticketService: new TicketService(new TicketRepository(databasePool)),
+      authService: new AuthService(
+        attendantRepository,
+        new AuthRepository(databasePool),
+      ),
+      attendantService: new AttendantService(attendantRepository),
+      queueOperationsService: new QueueOperationsService(
+        new QueueOperationsRepository(databasePool),
+      ),
     });
 
     unregisterShutdownHandlers = registerShutdownHandlers(app);

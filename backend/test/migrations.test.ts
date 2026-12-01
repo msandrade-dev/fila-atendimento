@@ -166,8 +166,13 @@ test('a migração inicial cria a tabela de controle', async () => {
   assert.equal(client.appliedVersions.has('001_schema_migrations'), true);
   assert.equal(client.appliedVersions.has('002_create_queues'), true);
   assert.equal(client.appliedVersions.has('003_create_tickets'), true);
-  assert.equal(client.releaseCalls, 3);
+  assert.equal(
+    client.appliedVersions.has('004_create_attendants_and_sessions'),
+    true,
+  );
+  assert.equal(client.releaseCalls, 4);
   assert.equal(client.releaseErrors[0], undefined);
   assert.equal(client.releaseErrors[1], undefined);
   assert.equal(client.releaseErrors[2], undefined);
+  assert.equal(client.releaseErrors[3], undefined);
 });

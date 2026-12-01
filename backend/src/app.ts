@@ -1,6 +1,19 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { ZodError } from 'zod';
 import {
+  AuthenticationError,
+  AuthorizationError,
+} from './modules/auth/errors.js';
+import { registerAuthRoutes } from './modules/auth/routes.js';
+import type { AuthService } from './modules/auth/service.js';
+import {
+  AttendantConflictError,
+  AttendantNotFoundError,
+  AttendantValidationError,
+} from './modules/attendants/errors.js';
+import { registerAttendantRoutes } from './modules/attendants/routes.js';
+import type { AttendantService } from './modules/attendants/service.js';
+import {
   QueueConflictError,
   QueueNotFoundError,
   QueueValidationError,
@@ -16,16 +29,29 @@ import {
 } from './modules/tickets/errors.js';
 import { registerTicketRoutes } from './modules/tickets/routes.js';
 import type { TicketService } from './modules/tickets/service.js';
+import {
+  OperationConflictError,
+  OperationQueueInactiveError,
+  OperationQueueNotFoundError,
+  OperationTicketNotFoundError,
+} from './modules/operations/errors.js';
+import { registerQueueOperationsRoutes } from './modules/operations/routes.js';
+import type { QueueOperationsService } from './modules/operations/service.js';
 
 export interface AppDependencies {
   checkDatabase: () => Promise<void>;
   closeDatabase?: () => Promise<void>;
   queueService?: QueueService;
   ticketService?: TicketService;
+  authService?: AuthService;
+  attendantService?: AttendantService;
+  queueOperationsService?: QueueOperationsService;
 }
 
 export function buildApp(dependencies: AppDependencies): FastifyInstance {
   const app = Fastify({ logger: false });
+  app.decorateRequest('authenticatedAttendant', null);
+  app.decorateRequest('attendantSessionId', null);
 
   if (dependencies.queueService) {
     registerQueueRoutes(app, dependencies.queueService);
@@ -33,6 +59,24 @@ export function buildApp(dependencies: AppDependencies): FastifyInstance {
 
   if (dependencies.ticketService) {
     registerTicketRoutes(app, dependencies.ticketService);
+  }
+
+  if (dependencies.authService) {
+    registerAuthRoutes(app, dependencies.authService);
+    if (dependencies.attendantService) {
+      registerAttendantRoutes(
+        app,
+        dependencies.authService,
+        dependencies.attendantService,
+      );
+    }
+    if (dependencies.queueOperationsService) {
+      registerQueueOperationsRoutes(
+        app,
+        dependencies.authService,
+        dependencies.queueOperationsService,
+      );
+    }
   }
 
   app.get('/', async () => ({
@@ -85,6 +129,22 @@ export function buildApp(dependencies: AppDependencies): FastifyInstance {
       error instanceof TicketQueueNotFoundError ||
       error instanceof TicketQueueInactiveError ||
       error instanceof TicketConflictError
+    ) {
+      return reply.code(error.statusCode).send({
+        error: { code: error.code, message: error.message },
+      });
+    }
+
+    if (
+      error instanceof AuthenticationError ||
+      error instanceof AuthorizationError ||
+      error instanceof AttendantValidationError ||
+      error instanceof AttendantNotFoundError ||
+      error instanceof AttendantConflictError ||
+      error instanceof OperationQueueNotFoundError ||
+      error instanceof OperationTicketNotFoundError ||
+      error instanceof OperationQueueInactiveError ||
+      error instanceof OperationConflictError
     ) {
       return reply.code(error.statusCode).send({
         error: { code: error.code, message: error.message },

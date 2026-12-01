@@ -202,9 +202,9 @@ A implementação atual utiliza:
 
 Essa implementação tem finalidade demonstrativa e não representa o gerenciamento global da futura aplicação de filas.
 
-A infraestrutura inicial do backend, PostgreSQL e API REST está implementada. O CRUD
-de filas e o módulo de tickets estão disponíveis; autenticação de atendentes e
-WebSocket ainda não fazem parte desta etapa.
+A infraestrutura do backend, PostgreSQL e API REST está implementada. O CRUD de filas,
+gerenciamento de tickets, autenticação e operações dos atendentes estão disponíveis.
+WebSocket e integração com Google Meet ainda não fazem parte desta etapa.
 
 ### Backend local
 
@@ -224,14 +224,16 @@ npm run dev
 ```
 
 O arquivo `backend/.env` é local e ignorado pelo Git. O PostgreSQL utiliza o volume
-Docker `fila_atendimento_postgres_data`. As migrações criam `schema_migrations`, a
-tabela `queues` e a tabela `tickets`; esta última guarda senhas, estados e hashes de tokens.
+Docker `fila_atendimento_postgres_data`. As migrações criam `schema_migrations`, `queues`,
+`tickets`, `attendants` e `attendant_sessions`. Senhas são armazenadas com scrypt; tokens
+de sessão e de acompanhamento são persistidos somente como hashes SHA-256.
 
 Scripts principais do backend:
 
 ```bash
 npm test
 npm run test:integration
+npm run admin:create
 npm run lint
 npm run typecheck
 npm run build
@@ -248,9 +250,51 @@ cd backend
 npm run test:integration
 ```
 
-Sem `TEST_DATABASE_URL`, o teste é ignorado com uma justificativa explícita. O
-teste remove somente a fila criada por ele e nunca executa `DROP DATABASE`,
-`DROP SCHEMA` ou limpeza de dados preexistentes.
+Sem `TEST_DATABASE_URL`, os testes de integração são ignorados com uma justificativa
+explícita. Eles removem somente os registros criados por cada teste e nunca executam
+`DROP DATABASE`, `DROP SCHEMA` ou limpeza global de dados preexistentes.
+
+### Autenticação e operação dos atendentes
+
+Funcionários autenticam-se com `POST /auth/login` e enviam a sessão opaca em
+`Authorization: Bearer <session_token>`. A sessão expira após 12 horas.
+`POST /auth/logout` a revoga e pode ser repetido; `GET /auth/me` retorna o funcionário
+autenticado. Tokens de sessão são independentes dos tokens de cliente usados em
+`/tickets/me`.
+
+Há dois papéis: `ADMIN` e `ATTENDANT`. Ambos podem consultar e operar filas; somente
+`ADMIN` pode listar, criar e atualizar atendentes. O endpoint de criação aceita
+somente o papel `ATTENDANT`; alterações cadastrais não permitem mudar papéis.
+
+O primeiro administrador é criado manualmente depois de iniciar o PostgreSQL e
+instalar as dependências. Execute dentro de `backend/`:
+
+```bash
+npm run admin:create
+```
+
+O script usa `DATABASE_URL` da configuração local, solicita nome, e-mail, senha e
+confirmação; a digitação da senha não é exibida. Ele aplica as migrações pendentes,
+valida os dados e recusa a criação se já existir qualquer administrador. A checagem
+e inserção são serializadas no banco para impedir criação duplicada concorrente.
+Não há endpoint público nem bootstrap automático. O script encerra o pool mesmo
+em caso de falha e não exibe senha ou hash.
+
+Endpoints de funcionários e operação:
+
+- `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`.
+- `POST /attendants`, `GET /attendants`, `PATCH /attendants/:id` (ADMIN).
+- `GET /queues/:queueId/tickets` e `POST /queues/:queueId/call-next`.
+- `POST /tickets/:ticketId/start`.
+- `POST /tickets/:ticketId/complete`.
+- `POST /tickets/:ticketId/no-show`.
+
+As operações usam a data de `America/Sao_Paulo`, respeitam FIFO e aceitam no máximo
+um ticket `CALLED` ou `IN_SERVICE` por fila e data. A migration registra autor e
+horários de chamada, início, conclusão e ausência; o banco aplica a unicidade com
+índice parcial. Finalização e ausência liberam a fila para a próxima chamada.
+As rotas públicas existentes de criação e acompanhamento de tickets permanecem
+inalteradas.
 
 Endpoints disponíveis:
 
