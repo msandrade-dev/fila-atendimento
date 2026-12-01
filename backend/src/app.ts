@@ -34,6 +34,7 @@ import {
   OperationQueueInactiveError,
   OperationQueueNotFoundError,
   OperationTicketNotFoundError,
+  OperationValidationError,
 } from './modules/operations/errors.js';
 import { registerQueueOperationsRoutes } from './modules/operations/routes.js';
 import type { QueueOperationsService } from './modules/operations/service.js';
@@ -144,7 +145,8 @@ export function buildApp(dependencies: AppDependencies): FastifyInstance {
       error instanceof OperationQueueNotFoundError ||
       error instanceof OperationTicketNotFoundError ||
       error instanceof OperationQueueInactiveError ||
-      error instanceof OperationConflictError
+      error instanceof OperationConflictError ||
+      error instanceof OperationValidationError
     ) {
       return reply.code(error.statusCode).send({
         error: { code: error.code, message: error.message },

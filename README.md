@@ -296,6 +296,29 @@ horários de chamada, início, conclusão e ausência; o banco aplica a unicidad
 As rotas públicas existentes de criação e acompanhamento de tickets permanecem
 inalteradas.
 
+### Links do Google Meet
+
+No MVP, o atendente cria a reunião fora do Atendimento Smart e cadastra ou substitui
+seu link manualmente. Não há integração com a API do Google Meet nem criação automática
+de reuniões. O endpoint exige sessão de funcionário (`ADMIN` ou `ATTENDANT`) e aceita
+somente HTTPS no host exato `meet.google.com`; o ticket precisa estar `CALLED` ou
+`IN_SERVICE`.
+
+```http
+PUT /tickets/11111111-1111-4111-8111-111111111111/meeting-link
+Authorization: Bearer <session_token>
+Content-Type: application/json
+
+{"meetingUrl":"https://meet.google.com/abc-defg-hij"}
+```
+
+A resposta inclui `ticketId`, `meetingUrl`, `meetingUrlUpdatedAt` e
+`meetingUrlUpdatedBy`. A última atualização substitui também os dados de auditoria.
+O cliente recebe link e horário somente em `GET /tickets/me` com seu token privado,
+enquanto o ticket estiver chamado ou em atendimento; o responsável pela atualização
+não é exposto. Nos estados `WAITING`, `COMPLETED`, `CANCELLED` e `NO_SHOW`, os dois
+campos retornam `null`. A listagem de tickets do atendente não inclui o link.
+
 Endpoints disponíveis:
 
 - `GET /`: identificação básica do serviço.

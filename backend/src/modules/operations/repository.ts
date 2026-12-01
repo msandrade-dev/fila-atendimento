@@ -6,6 +6,7 @@ import {
   OperationTicketNotFoundError,
 } from './errors.js';
 import type {
+  MeetingLinkAudit,
   OperationalTicket,
   QueueOperationsRepositoryPort,
 } from './types.js';
@@ -27,6 +28,13 @@ interface OperationalTicketRow extends QueryResultRow {
   started_by_attendant_id: string | null;
   completed_by_attendant_id: string | null;
   no_show_by_attendant_id: string | null;
+}
+
+interface MeetingLinkRow extends QueryResultRow {
+  ticket_id: string;
+  meeting_url: string;
+  meeting_url_updated_at: Date;
+  meeting_url_updated_by: string;
 }
 
 function isoOrNull(value: Date | null): string | null {
@@ -187,8 +195,8 @@ export class QueueOperationsRepository implements QueueOperationsRepositoryPort 
             UPDATE tickets
             SET status = 'CALLED',
                 called_by_attendant_id = $2,
-                called_at = NOW(),
-                updated_at = NOW()
+              called_at = clock_timestamp(),
+              updated_at = clock_timestamp()
             WHERE id = $1 AND status = 'WAITING'
             RETURNING ${ticketReturning}
           `,
@@ -216,7 +224,7 @@ export class QueueOperationsRepository implements QueueOperationsRepositoryPort 
       attendantId,
       'CALLED',
       `status = 'IN_SERVICE', started_by_attendant_id = $2,
-       started_at = NOW(), updated_at = NOW()`,
+       started_at = clock_timestamp(), updated_at = clock_timestamp()`,
     );
   }
 
@@ -226,7 +234,7 @@ export class QueueOperationsRepository implements QueueOperationsRepositoryPort 
       attendantId,
       'IN_SERVICE',
       `status = 'COMPLETED', completed_by_attendant_id = $2,
-       completed_at = NOW(), updated_at = NOW()`,
+       completed_at = clock_timestamp(), updated_at = clock_timestamp()`,
     );
   }
 
@@ -236,8 +244,59 @@ export class QueueOperationsRepository implements QueueOperationsRepositoryPort 
       attendantId,
       'CALLED',
       `status = 'NO_SHOW', no_show_by_attendant_id = $2,
-       no_show_at = NOW(), updated_at = NOW()`,
+       no_show_at = clock_timestamp(), updated_at = clock_timestamp()`,
     );
+  }
+
+  updateMeetingLink(
+    ticketId: string,
+    meetingUrl: string,
+    attendantId: string,
+  ): Promise<MeetingLinkAudit> {
+    return inTransaction(this.pool, async (client) => {
+      const currentResult = await client.query<{ status: TicketStatus }>(
+        'SELECT status FROM tickets WHERE id = $1 FOR UPDATE',
+        [ticketId],
+      );
+      const current = currentResult.rows[0];
+      if (!current) {
+        throw new OperationTicketNotFoundError();
+      }
+      if (current.status !== 'CALLED' && current.status !== 'IN_SERVICE') {
+        throw new OperationConflictError(
+          'O link só pode ser atualizado durante o atendimento',
+        );
+      }
+
+      const result = await client.query<MeetingLinkRow>(
+        `
+          UPDATE tickets
+          SET meeting_url = $2,
+              meeting_url_updated_at = clock_timestamp(),
+              meeting_url_updated_by = $3,
+              updated_at = clock_timestamp()
+          WHERE id = $1 AND status IN ('CALLED', 'IN_SERVICE')
+          RETURNING
+            id AS ticket_id,
+            meeting_url,
+            meeting_url_updated_at,
+            meeting_url_updated_by
+        `,
+        [ticketId, meetingUrl, attendantId],
+      );
+      const row = result.rows[0];
+      if (!row) {
+        throw new OperationConflictError(
+          'O link só pode ser atualizado durante o atendimento',
+        );
+      }
+      return {
+        ticketId: row.ticket_id,
+        meetingUrl: row.meeting_url,
+        meetingUrlUpdatedAt: row.meeting_url_updated_at.toISOString(),
+        meetingUrlUpdatedBy: row.meeting_url_updated_by,
+      };
+    });
   }
 
   private async transition(

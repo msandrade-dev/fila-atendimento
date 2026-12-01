@@ -39,3 +39,13 @@ export class OperationConflictError extends Error {
     this.name = 'OperationConflictError';
   }
 }
+
+export class OperationValidationError extends Error {
+  readonly statusCode = 400;
+  readonly code = 'VALIDATION_ERROR';
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'OperationValidationError';
+  }
+}

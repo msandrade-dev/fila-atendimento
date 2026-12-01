@@ -11,6 +11,7 @@ import {
 } from '../src/modules/operations/errors.js';
 import { QueueOperationsService } from '../src/modules/operations/service.js';
 import type {
+  MeetingLinkAudit,
   OperationalTicket,
   QueueOperationsRepositoryPort,
 } from '../src/modules/operations/types.js';
@@ -55,6 +56,8 @@ class MemoryOperationsRepository implements QueueOperationsRepositoryPort {
     makeTicket(firstTicketId, 1),
     makeTicket(secondTicketId, 2),
   ];
+  readonly meetingLinks = new Map<string, MeetingLinkAudit>();
+  private meetingLinkUpdateCount = 0;
 
   async findQueueTickets(
     requestedQueueId: string,
@@ -126,6 +129,33 @@ class MemoryOperationsRepository implements QueueOperationsRepositoryPort {
     });
   }
 
+  async updateMeetingLink(
+    ticketId: string,
+    meetingUrl: string,
+    attendantId: string,
+  ): Promise<MeetingLinkAudit> {
+    const ticket = this.tickets.find((candidate) => candidate.id === ticketId);
+    if (!ticket) throw new OperationTicketNotFoundError();
+    if (ticket.status !== 'CALLED' && ticket.status !== 'IN_SERVICE') {
+      throw new OperationConflictError();
+    }
+    const audit: MeetingLinkAudit = {
+      ticketId,
+      meetingUrl,
+      meetingUrlUpdatedAt: new Date(
+        Date.parse('2026-12-01T12:30:00.000Z') + this.meetingLinkUpdateCount++,
+      ).toISOString(),
+      meetingUrlUpdatedBy: attendantId,
+    };
+    this.meetingLinks.set(ticketId, audit);
+    return audit;
+  }
+
+  setTicketStatus(ticketId: string, status: TicketStatus): void {
+    const ticket = this.tickets.find((candidate) => candidate.id === ticketId);
+    if (ticket) ticket.status = status;
+  }
+
   private transition(
     ticketId: string,
     expected: TicketStatus,
@@ -180,6 +210,13 @@ test('atendente consulta FIFO, chama, inicia, conclui e registra ausência', asy
     headers: { authorization: 'Bearer token-de-cliente' },
   });
   assert.equal(clientToken.statusCode, 401);
+  const clientTokenMeetingLink = await app.inject({
+    method: 'PUT',
+    url: `/tickets/${firstTicketId}/meeting-link`,
+    headers: { authorization: 'Bearer token-de-cliente' },
+    payload: { meetingUrl: 'https://meet.google.com/abc-defg-hij' },
+  });
+  assert.equal(clientTokenMeetingLink.statusCode, 401);
 
   const listed = await app.inject({
     method: 'GET',
@@ -204,6 +241,52 @@ test('atendente consulta FIFO, chama, inicia, conclui e registra ausência', asy
   assert.equal(firstTicket.id, firstTicketId);
   assert.equal(firstTicket.calledByAttendantId, attendant.id);
 
+  const invalidUrls: unknown[] = [
+    'http://meet.google.com/abc-defg-hij',
+    'https://google.com/',
+    'https://meet.google.com.example.com/abc-defg-hij',
+    'https://meet-google.com/abc-defg-hij',
+    'https://user:pass@meet.google.com/abc-defg-hij',
+    'https://meet.google.com:invalid/abc-defg-hij',
+    'not a URL',
+    '',
+    null,
+    42,
+    undefined,
+  ];
+  for (const meetingUrl of invalidUrls) {
+    const invalidLink = await app.inject({
+      method: 'PUT',
+      url: `/tickets/${firstTicketId}/meeting-link`,
+      headers,
+      payload: meetingUrl === undefined ? {} : { meetingUrl },
+    });
+    assert.equal(invalidLink.statusCode, 400);
+  }
+
+  const firstMeetingUrl = 'https://meet.google.com/abc-defg-hij?authuser=0';
+  const firstMeetingLink = await app.inject({
+    method: 'PUT',
+    url: `/tickets/${firstTicketId}/meeting-link`,
+    headers,
+    payload: { meetingUrl: firstMeetingUrl },
+  });
+  assert.equal(firstMeetingLink.statusCode, 200);
+  assert.equal(firstMeetingLink.json().meetingUrl, firstMeetingUrl);
+  assert.equal(firstMeetingLink.json().meetingUrlUpdatedBy, attendant.id);
+  assert.equal(typeof firstMeetingLink.json().meetingUrlUpdatedAt, 'string');
+
+  const spoofedAuthor = await app.inject({
+    method: 'PUT',
+    url: `/tickets/${firstTicketId}/meeting-link`,
+    headers,
+    payload: {
+      meetingUrl: 'https://meet.google.com/abc-defg-hij',
+      attendantId: '00000000-0000-4000-8000-999999999999',
+    },
+  });
+  assert.equal(spoofedAuthor.statusCode, 400);
+
   const completeBeforeStart = await app.inject({
     method: 'POST',
     url: `/tickets/${firstTicketId}/complete`,
@@ -226,6 +309,29 @@ test('atendente consulta FIFO, chama, inicia, conclui e registra ausência', asy
   assert.equal(started.statusCode, 200);
   assert.equal(started.json().status, 'IN_SERVICE');
   assert.equal(started.json().startedByAttendantId, attendant.id);
+
+  const replacementUrl = 'https://meet.google.com/new-room';
+  const replacement = await app.inject({
+    method: 'PUT',
+    url: `/tickets/${firstTicketId}/meeting-link`,
+    headers,
+    payload: { meetingUrl: replacementUrl },
+  });
+  assert.equal(replacement.statusCode, 200);
+  assert.equal(replacement.json().meetingUrl, replacementUrl);
+  assert.equal(replacement.json().meetingUrlUpdatedBy, attendant.id);
+  assert.notEqual(
+    replacement.json().meetingUrlUpdatedAt,
+    firstMeetingLink.json().meetingUrlUpdatedAt,
+  );
+  const rootMeetingUrl = await app.inject({
+    method: 'PUT',
+    url: `/tickets/${firstTicketId}/meeting-link`,
+    headers,
+    payload: { meetingUrl: 'https://meet.google.com' },
+  });
+  assert.equal(rootMeetingUrl.statusCode, 200);
+  assert.equal(rootMeetingUrl.json().meetingUrl, 'https://meet.google.com/');
 
   const noShowDuringService = await app.inject({
     method: 'POST',
@@ -285,6 +391,76 @@ test('atendente consulta FIFO, chama, inicia, conclui e registra ausência', asy
   });
   assert.equal(empty.statusCode, 200);
   assert.deepEqual(empty.json(), { ticket: null });
+
+  const absentLink = await app.inject({
+    method: 'PUT',
+    url: '/tickets/55555555-5555-4555-8555-555555555555/meeting-link',
+    headers,
+    payload: { meetingUrl: 'https://meet.google.com/abc-defg-hij' },
+  });
+  assert.equal(absentLink.statusCode, 404);
+  await app.close();
+});
+
+test('link só pode ser atualizado em CALLED ou IN_SERVICE', async () => {
+  const repository = new MemoryOperationsRepository();
+  const service = new QueueOperationsService(repository);
+  const meetingUrl = 'https://meet.google.com/abc-defg-hij';
+
+  for (const status of [
+    'WAITING',
+    'COMPLETED',
+    'CANCELLED',
+    'NO_SHOW',
+  ] as const) {
+    repository.setTicketStatus(firstTicketId, status);
+    await assert.rejects(
+      service.updateMeetingLink(firstTicketId, meetingUrl, 'attendant-id'),
+      OperationConflictError,
+    );
+  }
+
+  repository.setTicketStatus(firstTicketId, 'CALLED');
+  assert.equal(
+    (await service.updateMeetingLink(firstTicketId, meetingUrl, 'attendant-id'))
+      .meetingUrl,
+    meetingUrl,
+  );
+  repository.setTicketStatus(firstTicketId, 'IN_SERVICE');
+  assert.equal(
+    (await service.updateMeetingLink(firstTicketId, meetingUrl, 'attendant-id'))
+      .meetingUrl,
+    meetingUrl,
+  );
+});
+
+test('ADMIN autenticado também pode atualizar link e recebe autoria própria', async () => {
+  const attendants = new MemoryAttendantRepository();
+  const sessions = new MemoryAuthSessionRepository(attendants);
+  const authService = new AuthService(attendants, sessions);
+  const attendantService = new AttendantService(attendants);
+  const admin = await attendantService.provisionInitialAdmin({
+    name: 'Admin',
+    email: 'admin@example.com',
+    password: attendantPassword,
+  });
+  const login = await authService.login('admin@example.com', attendantPassword);
+  const repository = new MemoryOperationsRepository();
+  repository.setTicketStatus(firstTicketId, 'CALLED');
+  const app = buildApp({
+    checkDatabase: async () => undefined,
+    authService,
+    queueOperationsService: new QueueOperationsService(repository),
+  });
+
+  const response = await app.inject({
+    method: 'PUT',
+    url: `/tickets/${firstTicketId}/meeting-link`,
+    headers: { authorization: `Bearer ${login.token}` },
+    payload: { meetingUrl: 'https://meet.google.com/abc-defg-hij' },
+  });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().meetingUrlUpdatedBy, admin.id);
   await app.close();
 });
 

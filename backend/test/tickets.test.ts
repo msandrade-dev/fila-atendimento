@@ -22,6 +22,7 @@ import type {
 
 interface StoredTicket extends Ticket {
   tokenHash: string;
+  meetingUrlUpdatedBy: string | null;
 }
 
 class InMemoryTicketRepository implements TicketRepositoryPort {
@@ -58,6 +59,9 @@ class InMemoryTicketRepository implements TicketRepositoryPort {
       status: 'WAITING',
       position: 1,
       createdAt: '2026-12-01T12:00:00.000Z',
+      meetingUrl: null,
+      meetingUrlUpdatedAt: null,
+      meetingUrlUpdatedBy: null,
       tokenHash,
     };
     this.tickets.push(ticket);
@@ -83,6 +87,19 @@ class InMemoryTicketRepository implements TicketRepositoryPort {
     if (found) found.status = status;
   }
 
+  setMeetingLink(
+    ticketId: string,
+    meetingUrl: string,
+    updatedAt: string,
+    updatedBy: string,
+  ): void {
+    const found = this.tickets.find((current) => current.id === ticketId);
+    if (!found) return;
+    found.meetingUrl = meetingUrl;
+    found.meetingUrlUpdatedAt = updatedAt;
+    found.meetingUrlUpdatedBy = updatedBy;
+  }
+
   private publicTicket(ticket: StoredTicket): Ticket {
     const waiting = this.tickets.filter(
       (current) =>
@@ -106,6 +123,14 @@ class InMemoryTicketRepository implements TicketRepositoryPort {
       status: ticket.status,
       position,
       createdAt: ticket.createdAt,
+      meetingUrl:
+        ticket.status === 'CALLED' || ticket.status === 'IN_SERVICE'
+          ? ticket.meetingUrl
+          : null,
+      meetingUrlUpdatedAt:
+        ticket.status === 'CALLED' || ticket.status === 'IN_SERVICE'
+          ? ticket.meetingUrlUpdatedAt
+          : null,
     };
   }
 }
@@ -207,7 +232,7 @@ test('rejeita UUID inválido, fila inexistente e fila inativa', async () => {
 });
 
 test('consulta privadamente pelo token e rejeita token ausente ou incorreto', async () => {
-  const { app } = createTicketApp();
+  const { app, repository } = createTicketApp();
   const createResponse = await app.inject({
     method: 'POST',
     url: '/queues/11111111-1111-4111-8111-111111111111/tickets',
@@ -235,6 +260,54 @@ test('consulta privadamente pelo token e rejeita token ausente ou incorreto', as
   });
   assert.equal(response.statusCode, 200);
   assert.equal(response.json().id, ticket.id);
+  assert.equal(response.json().meetingUrl, null);
+  assert.equal(response.json().meetingUrlUpdatedAt, null);
+
+  repository.setMeetingLink(
+    ticket.id,
+    'https://meet.google.com/abc-defg-hij',
+    '2026-12-01T12:30:00.000Z',
+    'attendant-1',
+  );
+  repository.setStatus(ticket, 'CALLED');
+  response = await app.inject({
+    method: 'GET',
+    url: '/tickets/me',
+    headers: { authorization: `Bearer ${accessToken}` },
+  });
+  assert.equal(
+    response.json().meetingUrl,
+    'https://meet.google.com/abc-defg-hij',
+  );
+  assert.equal(response.json().meetingUrlUpdatedAt, '2026-12-01T12:30:00.000Z');
+  assert.equal('meetingUrlUpdatedBy' in response.json(), false);
+
+  repository.setStatus(ticket, 'IN_SERVICE');
+  response = await app.inject({
+    method: 'GET',
+    url: '/tickets/me',
+    headers: { authorization: `Bearer ${accessToken}` },
+  });
+  assert.equal(
+    response.json().meetingUrl,
+    'https://meet.google.com/abc-defg-hij',
+  );
+
+  for (const status of [
+    'WAITING',
+    'COMPLETED',
+    'CANCELLED',
+    'NO_SHOW',
+  ] as const) {
+    repository.setStatus(ticket, status);
+    response = await app.inject({
+      method: 'GET',
+      url: '/tickets/me',
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(response.json().meetingUrl, null);
+    assert.equal(response.json().meetingUrlUpdatedAt, null);
+  }
   await app.close();
 });
 

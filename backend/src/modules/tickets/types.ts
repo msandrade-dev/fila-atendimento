@@ -19,6 +19,8 @@ export interface Ticket {
   status: TicketStatus;
   position: number | null;
   createdAt: string;
+  meetingUrl: string | null;
+  meetingUrlUpdatedAt: string | null;
 }
 
 export interface CreateTicketInput {

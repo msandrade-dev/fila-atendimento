@@ -18,6 +18,13 @@ export interface OperationalTicket {
   noShowByAttendantId: string | null;
 }
 
+export interface MeetingLinkAudit {
+  ticketId: string;
+  meetingUrl: string;
+  meetingUrlUpdatedAt: string;
+  meetingUrlUpdatedBy: string;
+}
+
 export interface QueueOperationsRepositoryPort {
   findQueueTickets(
     queueId: string,
@@ -31,4 +38,9 @@ export interface QueueOperationsRepositoryPort {
   start(ticketId: string, attendantId: string): Promise<OperationalTicket>;
   complete(ticketId: string, attendantId: string): Promise<OperationalTicket>;
   noShow(ticketId: string, attendantId: string): Promise<OperationalTicket>;
+  updateMeetingLink(
+    ticketId: string,
+    meetingUrl: string,
+    attendantId: string,
+  ): Promise<MeetingLinkAudit>;
 }

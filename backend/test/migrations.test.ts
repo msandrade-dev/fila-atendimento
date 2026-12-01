@@ -170,9 +170,14 @@ test('a migração inicial cria a tabela de controle', async () => {
     client.appliedVersions.has('004_create_attendants_and_sessions'),
     true,
   );
-  assert.equal(client.releaseCalls, 4);
+  assert.equal(
+    client.appliedVersions.has('005_add_meeting_url_to_tickets'),
+    true,
+  );
+  assert.equal(client.releaseCalls, 5);
   assert.equal(client.releaseErrors[0], undefined);
   assert.equal(client.releaseErrors[1], undefined);
   assert.equal(client.releaseErrors[2], undefined);
   assert.equal(client.releaseErrors[3], undefined);
+  assert.equal(client.releaseErrors[4], undefined);
 });

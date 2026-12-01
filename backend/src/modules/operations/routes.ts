@@ -6,6 +6,7 @@ import type { QueueOperationsService } from './service.js';
 
 const queueParamsSchema = z.object({ queueId: z.string().uuid() });
 const ticketParamsSchema = z.object({ ticketId: z.string().uuid() });
+const meetingLinkSchema = z.object({ meetingUrl: z.string() }).strict();
 
 export function registerQueueOperationsRoutes(
   app: FastifyInstance,
@@ -73,6 +74,20 @@ export function registerQueueOperationsRoutes(
         throw new Error('Funcionário autenticado não encontrado na requisição');
       }
       return service.noShow(ticketId, attendantId);
+    },
+  );
+
+  app.put(
+    '/tickets/:ticketId/meeting-link',
+    { preHandler: authenticate },
+    async (request) => {
+      const { ticketId } = ticketParamsSchema.parse(request.params);
+      const { meetingUrl } = meetingLinkSchema.parse(request.body);
+      const attendantId = request.authenticatedAttendant?.id;
+      if (!attendantId) {
+        throw new Error('Funcionário autenticado não encontrado na requisição');
+      }
+      return service.updateMeetingLink(ticketId, meetingUrl, attendantId);
     },
   );
 }

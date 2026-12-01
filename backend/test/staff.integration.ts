@@ -200,16 +200,25 @@ test(
       };
 
       const publicTicketIds: string[] = [];
-      for (const customerName of ['Primeiro', 'Segundo', 'Terceiro']) {
+      const publicTicketTokens: string[] = [];
+      for (const customerName of [
+        'Primeiro',
+        'Segundo',
+        'Terceiro',
+        'Quarto',
+      ]) {
         const created = await testApp.inject({
           method: 'POST',
           url: `/queues/${queue.id}/tickets`,
           payload: { customerName },
         });
         assert.equal(created.statusCode, 201);
-        publicTicketIds.push(
-          created.json<{ ticket: { id: string } }>().ticket.id,
-        );
+        const createdBody = created.json<{
+          ticket: { id: string };
+          accessToken: string;
+        }>();
+        publicTicketIds.push(createdBody.ticket.id);
+        publicTicketTokens.push(createdBody.accessToken);
       }
 
       const noStaffSession = await testApp.inject({
@@ -228,6 +237,20 @@ test(
         publicTicketIds,
       );
       assert.equal(JSON.stringify(ticketList.json()).includes('token'), false);
+
+      const unauthenticatedMeetingLink = await testApp.inject({
+        method: 'PUT',
+        url: `/tickets/${publicTicketIds[0]}/meeting-link`,
+        payload: { meetingUrl: 'https://meet.google.com/abc-defg-hij' },
+      });
+      assert.equal(unauthenticatedMeetingLink.statusCode, 401);
+      const waitingMeetingLink = await testApp.inject({
+        method: 'PUT',
+        url: `/tickets/${publicTicketIds[2]}/meeting-link`,
+        headers: attendantHeaders,
+        payload: { meetingUrl: 'https://meet.google.com/abc-defg-hij' },
+      });
+      assert.equal(waitingMeetingLink.statusCode, 409);
 
       const [firstCall, concurrentCall] = await Promise.all([
         testApp.inject({
@@ -271,6 +294,91 @@ test(
       });
       assert.equal(start.statusCode, 200);
       assert.equal(start.json().startedByAttendantId, attendant.id);
+
+      const firstMeetingLink = await testApp.inject({
+        method: 'PUT',
+        url: `/tickets/${publicTicketIds[0]}/meeting-link`,
+        headers: attendantHeaders,
+        payload: { meetingUrl: 'https://meet.google.com/abc-defg-hij' },
+      });
+      assert.equal(firstMeetingLink.statusCode, 200);
+      assert.equal(firstMeetingLink.json().meetingUrlUpdatedBy, attendant.id);
+      const firstMeetingUpdatedAt = Date.parse(
+        firstMeetingLink.json().meetingUrlUpdatedAt,
+      );
+      const replacedMeetingLink = await testApp.inject({
+        method: 'PUT',
+        url: `/tickets/${publicTicketIds[0]}/meeting-link`,
+        headers: adminHeaders,
+        payload: {
+          meetingUrl: 'https://meet.google.com/new-room?authuser=1',
+        },
+      });
+      assert.equal(replacedMeetingLink.statusCode, 200);
+      assert.equal(
+        replacedMeetingLink.json().meetingUrl,
+        'https://meet.google.com/new-room?authuser=1',
+      );
+      assert.equal(replacedMeetingLink.json().meetingUrlUpdatedBy, admin.id);
+      assert.equal(
+        Date.parse(replacedMeetingLink.json().meetingUrlUpdatedAt) >=
+          firstMeetingUpdatedAt,
+        true,
+      );
+
+      const persistedMeetingAudit = await pool.query<{
+        meeting_url: string;
+        meeting_url_updated_at: Date;
+        meeting_url_updated_by: string;
+      }>(
+        `
+          SELECT meeting_url, meeting_url_updated_at, meeting_url_updated_by
+          FROM tickets WHERE id = $1
+        `,
+        [publicTicketIds[0]],
+      );
+      assert.equal(
+        persistedMeetingAudit.rows[0]?.meeting_url,
+        'https://meet.google.com/new-room?authuser=1',
+      );
+      assert.equal(
+        persistedMeetingAudit.rows[0]?.meeting_url_updated_by,
+        admin.id,
+      );
+      assert.equal(
+        persistedMeetingAudit.rows[0]?.meeting_url_updated_at instanceof Date,
+        true,
+      );
+
+      const privateMeetingTicket = await testApp.inject({
+        method: 'GET',
+        url: '/tickets/me',
+        headers: {
+          authorization: `Bearer ${publicTicketTokens[0]}`,
+        },
+      });
+      assert.equal(privateMeetingTicket.statusCode, 200);
+      assert.equal(
+        privateMeetingTicket.json().meetingUrl,
+        'https://meet.google.com/new-room?authuser=1',
+      );
+      assert.equal(
+        typeof privateMeetingTicket.json().meetingUrlUpdatedAt,
+        'string',
+      );
+      assert.equal('meetingUrlUpdatedBy' in privateMeetingTicket.json(), false);
+
+      const operationalListAfterLink = await testApp.inject({
+        method: 'GET',
+        url: `/queues/${queue.id}/tickets`,
+        headers: attendantHeaders,
+      });
+      assert.equal(operationalListAfterLink.statusCode, 200);
+      assert.equal(
+        JSON.stringify(operationalListAfterLink.json()).includes('meetingUrl'),
+        false,
+      );
+
       const complete = await testApp.inject({
         method: 'POST',
         url: `/tickets/${publicTicketIds[0]}/complete`,
@@ -278,6 +386,21 @@ test(
       });
       assert.equal(complete.statusCode, 200);
       assert.equal(complete.json().completedByAttendantId, attendant.id);
+      const completedMeetingTicket = await testApp.inject({
+        method: 'GET',
+        url: '/tickets/me',
+        headers: { authorization: `Bearer ${publicTicketTokens[0]}` },
+      });
+      assert.equal(completedMeetingTicket.statusCode, 200);
+      assert.equal(completedMeetingTicket.json().meetingUrl, null);
+      assert.equal(completedMeetingTicket.json().meetingUrlUpdatedAt, null);
+      const completedLinkUpdate = await testApp.inject({
+        method: 'PUT',
+        url: `/tickets/${publicTicketIds[0]}/meeting-link`,
+        headers: attendantHeaders,
+        payload: { meetingUrl: 'https://meet.google.com/late-room' },
+      });
+      assert.equal(completedLinkUpdate.statusCode, 409);
 
       const nextCall = await testApp.inject({
         method: 'POST',
@@ -293,6 +416,19 @@ test(
       });
       assert.equal(noShow.statusCode, 200);
       assert.equal(noShow.json().noShowByAttendantId, attendant.id);
+      const noShowMeetingTicket = await testApp.inject({
+        method: 'GET',
+        url: '/tickets/me',
+        headers: { authorization: `Bearer ${publicTicketTokens[1]}` },
+      });
+      assert.equal(noShowMeetingTicket.json().meetingUrl, null);
+      const noShowLinkUpdate = await testApp.inject({
+        method: 'PUT',
+        url: `/tickets/${publicTicketIds[1]}/meeting-link`,
+        headers: attendantHeaders,
+        payload: { meetingUrl: 'https://meet.google.com/late-room' },
+      });
+      assert.equal(noShowLinkUpdate.statusCode, 409);
 
       const inactiveQueueCall = await testApp.inject({
         method: 'POST',
@@ -321,6 +457,27 @@ test(
       });
       assert.equal(revokedSession.statusCode, 401);
 
+      const cancelledTicket = await testApp.inject({
+        method: 'POST',
+        url: '/tickets/me/cancel',
+        headers: { authorization: `Bearer ${publicTicketTokens[3]}` },
+      });
+      assert.equal(cancelledTicket.statusCode, 200);
+      const cancelledPrivateTicket = await testApp.inject({
+        method: 'GET',
+        url: '/tickets/me',
+        headers: { authorization: `Bearer ${publicTicketTokens[3]}` },
+      });
+      assert.equal(cancelledPrivateTicket.json().meetingUrl, null);
+      assert.equal(cancelledPrivateTicket.json().meetingUrlUpdatedAt, null);
+      const cancelledLinkUpdate = await testApp.inject({
+        method: 'PUT',
+        url: `/tickets/${publicTicketIds[3]}/meeting-link`,
+        headers: adminHeaders,
+        payload: { meetingUrl: 'https://meet.google.com/late-room' },
+      });
+      assert.equal(cancelledLinkUpdate.statusCode, 409);
+
       const adminCall = await testApp.inject({
         method: 'POST',
         url: `/queues/${queue.id}/call-next`,
@@ -335,13 +492,56 @@ test(
         headers: adminHeaders,
       });
       assert.equal(adminStart.statusCode, 200);
-      const adminComplete = await testApp.inject({
-        method: 'POST',
-        url: `/tickets/${publicTicketIds[2]}/complete`,
-        headers: adminHeaders,
-      });
+      const [racedLinkUpdate, adminComplete] = await Promise.all([
+        testApp.inject({
+          method: 'PUT',
+          url: `/tickets/${publicTicketIds[2]}/meeting-link`,
+          headers: adminHeaders,
+          payload: { meetingUrl: 'https://meet.google.com/race-room' },
+        }),
+        testApp.inject({
+          method: 'POST',
+          url: `/tickets/${publicTicketIds[2]}/complete`,
+          headers: adminHeaders,
+        }),
+      ]);
       assert.equal(adminComplete.statusCode, 200);
       assert.equal(adminComplete.json().completedByAttendantId, admin.id);
+      assert.equal([200, 409].includes(racedLinkUpdate.statusCode), true);
+      if (racedLinkUpdate.statusCode === 200) {
+        assert.equal(racedLinkUpdate.json().meetingUrlUpdatedBy, admin.id);
+      }
+      const racedTicketState = await pool.query<{
+        status: string;
+        meeting_url_updated_at: Date | null;
+        completed_at: Date;
+      }>(
+        `
+          SELECT status, meeting_url_updated_at, completed_at
+          FROM tickets WHERE id = $1
+        `,
+        [publicTicketIds[2]],
+      );
+      assert.equal(racedTicketState.rows[0]?.status, 'COMPLETED');
+      if (racedLinkUpdate.statusCode === 200) {
+        const racedRow = racedTicketState.rows[0];
+        assert.ok(racedRow?.meeting_url_updated_at);
+        assert.ok(racedRow.completed_at);
+        assert.equal(
+          racedRow.meeting_url_updated_at.getTime() <=
+            racedRow.completed_at.getTime(),
+          true,
+        );
+      } else {
+        assert.equal(racedTicketState.rows[0]?.meeting_url_updated_at, null);
+      }
+      const racedPrivateTicket = await testApp.inject({
+        method: 'GET',
+        url: '/tickets/me',
+        headers: { authorization: `Bearer ${publicTicketTokens[2]}` },
+      });
+      assert.equal(racedPrivateTicket.json().meetingUrl, null);
+      assert.equal(racedPrivateTicket.json().meetingUrlUpdatedAt, null);
     } catch (error) {
       executionError = error;
       executionFailed = true;

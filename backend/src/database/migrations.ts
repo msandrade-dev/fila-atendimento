@@ -38,6 +38,16 @@ const migrations: Migration[] = [
       'utf8',
     ),
   },
+  {
+    version: '005_add_meeting_url_to_tickets',
+    sql: readFileSync(
+      new URL(
+        '../../migrations/005_add_meeting_url_to_tickets.sql',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  },
 ] as const;
 
 const MIGRATION_LOCK_KEY = 719_384_271;

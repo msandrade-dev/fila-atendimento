@@ -48,6 +48,7 @@ test(
           '002_create_queues',
           '003_create_tickets',
           '004_create_attendants_and_sessions',
+          '005_add_meeting_url_to_tickets',
         ],
       );
 

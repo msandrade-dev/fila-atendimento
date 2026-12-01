@@ -17,6 +17,8 @@ interface TicketRow extends QueryResultRow {
   status: TicketStatus;
   created_at: Date;
   position?: number | string | null;
+  meeting_url?: string | null;
+  meeting_url_updated_at?: Date | null;
 }
 
 function mapTicket(row: TicketRow): Ticket {
@@ -41,6 +43,8 @@ function mapTicket(row: TicketRow): Ticket {
     status: row.status,
     position,
     createdAt: row.created_at.toISOString(),
+    meetingUrl: row.meeting_url ?? null,
+    meetingUrlUpdatedAt: row.meeting_url_updated_at?.toISOString() ?? null,
   };
 }
 
@@ -194,6 +198,15 @@ export class TicketRepository implements TicketRepositoryPort {
           t.service_date,
           t.status,
           t.created_at,
+          CASE
+            WHEN t.status IN ('CALLED', 'IN_SERVICE') THEN t.meeting_url
+            ELSE NULL
+          END AS meeting_url,
+          CASE
+            WHEN t.status IN ('CALLED', 'IN_SERVICE')
+              THEN t.meeting_url_updated_at
+            ELSE NULL
+          END AS meeting_url_updated_at,
           CASE
             WHEN t.status = 'WAITING' THEN (
               SELECT COUNT(*)::integer
