@@ -503,6 +503,26 @@ cd fila-atendimento
 flutter pub get
 ```
 
+### Configurar a URL da API
+
+A URL-base pode ser definida em tempo de execução com `--dart-define`. Sem essa
+configuração, o padrão de desenvolvimento é `http://localhost:3000`.
+
+No emulador Android padrão, use o endereço do computador hospedeiro:
+
+```bash
+flutter run --dart-define=API_BASE_URL=http://10.0.2.2:3000
+```
+
+Em um dispositivo físico, substitua pelo endereço IP da máquina na rede local:
+
+```bash
+flutter run --dart-define=API_BASE_URL=http://IP_DA_MAQUINA:3000
+```
+
+A URL deve usar `http` ou `https`, incluir host e porta quando necessário e não
+conter credenciais, query ou fragmento.
+
 ### Executar no Chrome
 
 ```bash
@@ -543,6 +563,12 @@ flutter analyze
 
 ```bash
 flutter test
+```
+
+Os testes da infraestrutura HTTP podem ser executados com:
+
+```bash
+flutter test test/core
 ```
 
 ### Executar somente os testes do controller da fila
