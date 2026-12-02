@@ -1,5 +1,11 @@
 import Fastify, { type FastifyInstance } from 'fastify';
+import cors from '@fastify/cors';
 import { ZodError } from 'zod';
+import {
+  createCorsOptions,
+  loadCorsConfig,
+  type CorsConfig,
+} from './config/cors.js';
 import {
   AuthenticationError,
   AuthorizationError,
@@ -47,10 +53,15 @@ export interface AppDependencies {
   authService?: AuthService;
   attendantService?: AttendantService;
   queueOperationsService?: QueueOperationsService;
+  corsConfig?: CorsConfig;
 }
 
 export function buildApp(dependencies: AppDependencies): FastifyInstance {
   const app = Fastify({ logger: false });
+  app.register(
+    cors,
+    createCorsOptions(dependencies.corsConfig ?? loadCorsConfig()),
+  );
   app.decorateRequest('authenticatedAttendant', null);
   app.decorateRequest('attendantSessionId', null);
 

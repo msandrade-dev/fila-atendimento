@@ -118,6 +118,7 @@ export async function startServer(
       queueOperationsService: new QueueOperationsService(
         new QueueOperationsRepository(databasePool),
       ),
+      corsConfig: config.corsConfig,
     });
 
     unregisterShutdownHandlers = registerShutdownHandlers(app);

@@ -211,6 +211,13 @@ npm install
 npm run dev
 ```
 
+Em desenvolvimento, o backend aceita CORS somente de origens HTTP em
+`localhost` ou `127.0.0.1`, incluindo a porta dinâmica usada pelo Flutter Web.
+Em produção, defina `NODE_ENV=production` e configure `CORS_ALLOWED_ORIGINS`
+como uma lista separada por vírgulas de origens completas, sem caminhos ou barra
+final, por exemplo `https://app.example.com,https://admin.example.com`. Se a
+variável estiver ausente em produção, nenhuma origem de navegador será permitida.
+
 O arquivo `backend/.env` é local e ignorado pelo Git. O PostgreSQL utiliza o volume
 Docker `fila_atendimento_postgres_data`. As migrações criam `schema_migrations`, `queues`,
 `tickets`, `attendants` e `attendant_sessions`. Senhas são armazenadas com scrypt; tokens

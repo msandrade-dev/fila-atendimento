@@ -1,4 +1,5 @@
 import dotenv from 'dotenv';
+import { loadCorsConfig, type CorsConfig } from './cors.js';
 
 dotenv.config();
 
@@ -7,6 +8,7 @@ export interface AppConfig {
   host: string;
   port: number;
   poolMax: number;
+  corsConfig: CorsConfig;
 }
 
 function requiredValue(environment: NodeJS.ProcessEnv, name: string): string {
@@ -35,5 +37,6 @@ export function loadConfig(environment = process.env): AppConfig {
     host: environment.HOST ?? '0.0.0.0',
     port: positiveInteger(environment.PORT ?? '3000', 'PORT'),
     poolMax: positiveInteger(environment.DB_POOL_MAX ?? '10', 'DB_POOL_MAX'),
+    corsConfig: loadCorsConfig(environment),
   };
 }

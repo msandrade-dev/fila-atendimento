@@ -137,6 +137,7 @@ test('fecha o pool uma vez e propaga a falha das migrações', async () => {
         host: '127.0.0.1',
         port: 3000,
         poolMax: 1,
+        corsConfig: { mode: 'development', allowedOrigins: [] },
       }),
       createPool: () => pool,
       runMigrations: async () => {
