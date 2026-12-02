@@ -6,29 +6,18 @@ O objetivo é oferecer uma solução simples para clientes entrarem em uma fila 
 
 ## Status do projeto
 
-**Em desenvolvimento — MVP com frontend Flutter em fase inicial.**
+**Em desenvolvimento — integração do fluxo do cliente com a API REST.**
 
-O projeto possui a estrutura inicial do aplicativo Flutter e uma prova de conceito de gerenciamento reativo de estado utilizando Flutter Signals.
+O cliente pode consultar filas ativas, entrar em uma fila sem criar conta,
+acompanhar a senha e a posição retornadas pelo backend, atualizar manualmente o
+ticket e cancelar uma senha ainda aguardando. O estado reativo é gerenciado com
+Flutter Signals.
 
-O primeiro controller de estado da fila acompanha localmente o status e a posição ilustrativa de um ticket. Ele mantém `ticketStatus`, `ticketPosition` e o indicador derivado `isMyTurn`. Sua demonstração foi integrada à interface Flutter, mas o estado continua local e não está conectado ao backend.
-
-A tela inicial (`HomePage`) apresenta o nome e uma breve descrição do aplicativo e oferece o botão "Acompanhar meu ticket". Esse botão abre a `QueuePage` por meio de `Navigator.push` e `MaterialPageRoute`. O retorno à tela inicial utiliza a navegação padrão do Flutter.
-
-A `QueuePage` apresenta:
-
-- Status inicial `WAITING` do ticket.
-- Posição inicial ilustrativa na fila.
-- Indicador derivado `isMyTurn`.
-- Controles locais identificados como demonstrativos para status e posição.
-- Atualização reativa da interface pelo `SignalBuilder`.
-
-Os dados do ticket são locais e demonstrativos. O estado não está integrado ao backend.
-
-Os testes automatizados confirmam cinco testes unitários do `QueueController` e nove testes de widget, totalizando 14 testes. A análise estática (`flutter analyze`) foi concluída sem problemas.
-
-A execução da aplicação foi validada visual e funcionalmente no Google Chrome. A validação em dispositivo Android permanece pendente.
-
-As funcionalidades de gerenciamento de filas, autenticação, backend, banco de dados e comunicação em tempo real estão planejadas para as próximas etapas.
+O token privado do ticket é guardado com `flutter_secure_storage`, enviado
+somente no cabeçalho Bearer e removido após cancelamento confirmado ou rejeição
+da credencial pela API. Na inicialização, o aplicativo tenta restaurar o ticket
+salvo. Quando o atendente disponibiliza manualmente um link de reunião, o cliente
+pode abri-lo pelo aplicativo; a criação da reunião não é integrada ao Flutter.
 
 ## Objetivos do MVP
 
@@ -42,7 +31,7 @@ Desenvolver uma aplicação que permita:
 - Manter os dados centralizados para compartilhamento entre diferentes dispositivos.
 - Atualizar as informações da fila para os participantes por meio de comunicação em tempo real.
 
-## Funcionalidades planejadas para o MVP
+## Funcionalidades do MVP
 
 ### Para clientes
 
@@ -53,7 +42,7 @@ Desenvolver uma aplicação que permita:
 - Consultar a posição na fila.
 - Acompanhar o status do atendimento.
 - Cancelar sua participação enquanto ainda estiver aguardando.
-- Visualizar a confirmação de chamada para atendimento.
+- Visualizar o status e abrir o link de reunião disponibilizado pelo atendente.
 
 Não será obrigatório criar uma conta para participar da fila.
 
@@ -192,24 +181,18 @@ A tipografia preferencial é **Inter**, com Roboto ou sans-serif do sistema como
 
 Os tokens e o tema Flutter de referência estão em `lib/theme/atendimento_smart_theme.dart`. Eles ainda não foram aplicados globalmente; a interface atual mantém o esquema índigo existente. O ícone PNG foi preparado em 512 × 512 a partir do arquivo fornecido.
 
-Os pacotes `signals` e `signals_flutter` continuam ativos para o estado reativo da fila. A interface atual demonstra localmente status, posição e indicação derivada da vez do ticket.
-
-A implementação atual utiliza:
-
-- `signal`: criação do estado observável do ticket.
-- `computed`: indicação derivada da vez do usuário.
-- `SignalBuilder`: reconstrução reativa da interface de acompanhamento do ticket.
-
-Essa implementação tem finalidade demonstrativa e não representa o gerenciamento global da futura aplicação de filas.
+Signals gerencia o estado reativo das filas, do ticket e das operações; os dados
+são obtidos da API REST. As consultas ao backend são manuais nesta etapa; não há
+polling nem WebSocket no fluxo do cliente.
 
 A infraestrutura do backend, PostgreSQL e API REST está implementada. O CRUD de filas,
 gerenciamento de tickets, autenticação e operações dos atendentes estão disponíveis.
-WebSocket e integração com Google Meet ainda não fazem parte desta etapa.
+WebSocket e integração com a API do Google Meet ainda não fazem parte desta etapa.
 
 ### Backend local
 
 O backend fica isolado em `backend/` e utiliza Node.js, TypeScript, Fastify e o cliente
-PostgreSQL `pg`. A API não altera o aplicativo Flutter nesta etapa.
+PostgreSQL `pg`. O fluxo Flutter consome as rotas REST existentes sem alterar o backend.
 
 Pré-requisitos: Node.js 20 ou superior, npm, Docker e Docker Compose.
 
@@ -522,6 +505,27 @@ flutter run --dart-define=API_BASE_URL=http://IP_DA_MAQUINA:3000
 
 A URL deve usar `http` ou `https`, incluir host e porta quando necessário e não
 conter credenciais, query ou fragmento.
+O tráfego HTTP sem criptografia é permitido apenas nas variantes Android
+`debug` e `profile` para o backend local; builds de produção devem usar HTTPS.
+
+### Fluxo do cliente e credencial privada
+
+O aplicativo lista somente filas `ACTIVE`. Ao entrar, o nome é aparado e enviado
+ao backend, que retorna a senha e o token privado. O token persiste em
+`flutter_secure_storage` e é usado como `Authorization: Bearer` para consultar
+ou cancelar o próprio ticket; não é salvo em preferências comuns nem exibido na
+interface. A exclusão da credencial é tentada quando o backend a rejeita ou
+após o cancelamento ser confirmado. Se o armazenamento seguro falhar, a limpeza
+permanece pendente até uma nova tentativa no aplicativo.
+
+O link de reunião é apenas lido de `meetingUrl` na consulta do ticket e aberto
+com `url_launcher` quando fornecido pelo backend. A reunião continua sendo
+criada manualmente pelo atendente.
+
+As dependências de armazenamento seguro e abertura de links são
+`flutter_secure_storage` e `url_launcher`; suas versões resolvidas ficam
+registradas em `pubspec.lock`. Instale-as junto às demais dependências com
+`flutter pub get`.
 
 ### Executar no Chrome
 
@@ -571,7 +575,7 @@ Os testes da infraestrutura HTTP podem ser executados com:
 flutter test test/core
 ```
 
-### Executar somente os testes do controller da fila
+### Executar somente os testes do fluxo da fila
 
 ```bash
 flutter test test/queue_controller_test.dart
@@ -589,27 +593,11 @@ flutter test test/widget_test.dart
 flutter test test/widget_test.dart --plain-name "exibe a tela inicial do aplicativo"
 ```
 
-Os testes atuais contemplam:
-
-**Testes unitários do QueueController:**
-
-- Inicialização do status em `WAITING` e da posição em `3`.
-- Inicialização de `isMyTurn` em `false`.
-- Atualização automática de `isMyTurn` para `true` com `CALLED`.
-- Retorno de `isMyTurn` para `false` em outros status.
-- Atualização independente da posição do ticket.
-
-**Testes de widget:**
-
-- Exibição da tela inicial e identificação do aplicativo.
-- Navegação da `HomePage` para a `QueuePage` e retorno à tela inicial.
-- Exibição inicial do status, da posição e do indicador de vez.
-- Alteração do status para `CALLED`.
-- Alteração do status para `IN_SERVICE`.
-- Alteração da posição do ticket.
-- Retorno visual do status para `WAITING`.
-
-O projeto possui 5 testes unitários do `QueueController` e 7 testes de widget, totalizando 12 testes.
+Os testes cobrem modelos e conversão JSON, filtragem de filas ativas,
+requisições autenticadas, erros HTTP, persistência abstraída da credencial,
+restauração do ticket, cancelamento e os fluxos de entrada, consulta e abertura
+do link na interface. Os testes usam clientes HTTP simulados e não exigem um
+backend real ou tokens reais.
 
 Toda nova funcionalidade deverá possuir testes adequados ao comportamento implementado.
 

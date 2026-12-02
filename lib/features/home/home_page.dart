@@ -1,8 +1,29 @@
+import 'package:fila_atendimento/features/queue/data/meeting_link_launcher.dart';
+import 'package:fila_atendimento/features/queue/queue_controller.dart';
 import 'package:fila_atendimento/features/queue/queue_page.dart';
 import 'package:flutter/material.dart';
+import 'package:signals_flutter/signals_flutter.dart';
 
-class HomePage extends StatelessWidget {
-  const HomePage({super.key});
+class HomePage extends StatefulWidget {
+  const HomePage({
+    required this.controller,
+    required this.meetingLinkLauncher,
+    super.key,
+  });
+
+  final QueueController controller;
+  final MeetingLinkLauncher meetingLinkLauncher;
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.initialize();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -20,29 +41,114 @@ class HomePage extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    'Fila de Atendimento',
+                    'Atendimento Smart',
                     key: const Key('app-name'),
                     style: Theme.of(context).textTheme.headlineMedium,
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 16),
                   const Text(
-                    'Acompanhe o status e a posição do seu ticket de atendimento.',
+                    'Entre em uma fila e acompanhe seu atendimento sem criar uma conta.',
                     key: Key('app-description'),
                     textAlign: TextAlign.center,
                   ),
-                  const SizedBox(height: 32),
-                  FilledButton.icon(
-                    key: const Key('open-queue-button'),
-                    onPressed: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (context) => const QueuePage(),
-                        ),
+                  const SizedBox(height: 24),
+                  SignalBuilder(
+                    builder: (context) {
+                      final ticket = widget.controller.ticket.value;
+                      final isRestoring =
+                          widget.controller.isRestoringSession.value;
+                      final sessionState = widget.controller.sessionState.value;
+                      final sessionMessage =
+                          widget.controller.sessionMessage.value;
+                      return Column(
+                        children: [
+                          if (isRestoring) ...[
+                            const CircularProgressIndicator(),
+                            const SizedBox(height: 12),
+                            const Text('Verificando seu ticket salvo...'),
+                          ],
+                          if (sessionMessage != null) ...[
+                            Text(
+                              sessionMessage,
+                              key: const Key('session-error'),
+                              textAlign: TextAlign.center,
+                            ),
+                            const SizedBox(height: 12),
+                            if (sessionState ==
+                                    ClientSessionState.restoreFailed ||
+                                sessionState ==
+                                    ClientSessionState.storageReadFailed)
+                              TextButton.icon(
+                                key: const Key('retry-session-button'),
+                                onPressed: isRestoring
+                                    ? null
+                                    : widget.controller.restoreSession,
+                                icon: const Icon(Icons.refresh),
+                                label: const Text('Tentar restaurar sessão'),
+                              )
+                            else if (sessionState ==
+                                ClientSessionState.credentialPersistencePending)
+                              TextButton.icon(
+                                key: const Key(
+                                    'retry-persist-credential-button'),
+                                onPressed: widget
+                                        .controller.isPersistingCredential.value
+                                    ? null
+                                    : widget.controller.retryPersistCredential,
+                                icon: const Icon(Icons.save_outlined),
+                                label:
+                                    const Text('Salvar credencial novamente'),
+                              )
+                            else if (sessionState ==
+                                    ClientSessionState
+                                        .rejectedCredentialCleanupPending ||
+                                sessionState ==
+                                    ClientSessionState
+                                        .cancellationCleanupPending)
+                              TextButton.icon(
+                                key: const Key(
+                                    'retry-cleanup-credential-button'),
+                                onPressed: widget
+                                        .controller.isCleaningCredential.value
+                                    ? null
+                                    : widget.controller.retryCredentialCleanup,
+                                icon: const Icon(Icons.delete_outline),
+                                label: const Text('Limpar credencial'),
+                              ),
+                          ],
+                          FilledButton.icon(
+                            key: const Key('open-queue-button'),
+                            onPressed: isRestoring
+                                ? null
+                                : () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (context) => QueuePage(
+                                          controller: widget.controller,
+                                          meetingLinkLauncher:
+                                              widget.meetingLinkLauncher,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                            icon: Icon(
+                              ticket == null
+                                  ? Icons.queue_outlined
+                                  : Icons.confirmation_number_outlined,
+                            ),
+                            label: Text(
+                              ticket == null
+                                  ? sessionState ==
+                                          ClientSessionState.noCredential
+                                      ? 'Consultar filas disponíveis'
+                                      : 'Ver estado da sessão'
+                                  : 'Acompanhar senha ${ticket.ticketNumber}',
+                            ),
+                          ),
+                        ],
                       );
                     },
-                    icon: const Icon(Icons.confirmation_number_outlined),
-                    label: const Text('Acompanhar meu ticket'),
                   ),
                 ],
               ),
