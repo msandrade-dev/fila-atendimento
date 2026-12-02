@@ -41,7 +41,7 @@ void main() {
     client.close();
   });
 
-  testWidgets('acessa a página do atendente sem exibir formulário de login',
+  testWidgets('acessa a página do atendente e apresenta o formulário de login',
       (tester) async {
     final client = MockClient((_) async => http.Response('{}', 404));
     await tester.pumpWidget(
@@ -61,7 +61,9 @@ void main() {
     expect(
         find.text('É necessário autenticar para acessar a área do atendente.'),
         findsOneWidget);
-    expect(find.byType(TextField), findsNothing);
+    expect(find.byKey(const Key('attendant-email-field')), findsOneWidget);
+    expect(find.byKey(const Key('attendant-password-field')), findsOneWidget);
+    expect(find.byKey(const Key('attendant-login-button')), findsOneWidget);
 
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();

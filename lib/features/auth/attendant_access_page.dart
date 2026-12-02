@@ -3,13 +3,31 @@ import 'package:fila_atendimento/features/auth/models/attendant_model.dart';
 import 'package:flutter/material.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
-class AttendantAccessPage extends StatelessWidget {
+class AttendantAccessPage extends StatefulWidget {
   const AttendantAccessPage({
     required this.controller,
     super.key,
   });
 
   final AuthController controller;
+
+  @override
+  State<AttendantAccessPage> createState() => _AttendantAccessPageState();
+}
+
+class _AttendantAccessPageState extends State<AttendantAccessPage> {
+  static final _emailPattern = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+
+  final _formKey = GlobalKey<FormState>();
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -24,7 +42,7 @@ class AttendantAccessPage extends StatelessWidget {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
               child: SignalBuilder(
-                builder: (_) => _buildState(controller.state.value),
+                builder: (_) => _buildState(widget.controller.state.value),
               ),
             ),
           ),
@@ -38,12 +56,8 @@ class AttendantAccessPage extends StatelessWidget {
       AuthUnresolved() ||
       AuthRestoring() =>
         _loadingPanel('Verificando sua sessão de atendente...'),
-      AuthUnauthenticated(:final message) => _messagePanel(
-          message ??
-              'É necessário autenticar para acessar a área do atendente.',
-          key: const Key('attendant-access-unauthenticated'),
-        ),
-      AuthAuthenticating() => _loadingPanel('Autenticando...'),
+      AuthUnauthenticated(:final message) => _loginForm(message: message),
+      AuthAuthenticating() => _loginForm(isAuthenticating: true),
       AuthCredentialPersistencePending(
         :final isSaving,
         :final message,
@@ -55,8 +69,8 @@ class AttendantAccessPage extends StatelessWidget {
             key: const Key('retry-auth-persistence-button'),
             onPressed: isSaving
                 ? null
-                : () => _runRecovery(
-                      controller.retryCredentialPersistence,
+                : () => _runControllerAction(
+                      widget.controller.retryCredentialPersistence,
                       diagnosticMessage:
                           'Falha inesperada ao repetir o salvamento da credencial.',
                       contextDescription:
@@ -82,8 +96,8 @@ class AttendantAccessPage extends StatelessWidget {
           key: const Key('attendant-access-error'),
           action: FilledButton.icon(
             key: const Key('retry-auth-restore-button'),
-            onPressed: () => _runRecovery(
-              controller.restoreSession,
+            onPressed: () => _runControllerAction(
+              widget.controller.restoreSession,
               diagnosticMessage:
                   'Falha inesperada ao tentar restaurar a sessão do atendente.',
               contextDescription:
@@ -104,8 +118,8 @@ class AttendantAccessPage extends StatelessWidget {
             key: const Key('retry-auth-cleanup-button'),
             onPressed: isCleaning
                 ? null
-                : () => _runRecovery(
-                      controller.retryCredentialCleanup,
+                : () => _runControllerAction(
+                      widget.controller.retryCredentialCleanup,
                       diagnosticMessage:
                           'Falha inesperada ao repetir a limpeza da credencial.',
                       contextDescription:
@@ -122,6 +136,134 @@ class AttendantAccessPage extends StatelessWidget {
           ),
         ),
     };
+  }
+
+  Widget _loginForm({
+    String? message,
+    bool isAuthenticating = false,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (!isAuthenticating || message != null)
+          Text(
+            message ??
+                'É necessário autenticar para acessar a área do atendente.',
+            key: const Key('attendant-access-unauthenticated'),
+            textAlign: TextAlign.center,
+          ),
+        if (isAuthenticating) ...[
+          const SizedBox(height: 16),
+          Semantics(
+            label: 'Autenticando...',
+            child: const LinearProgressIndicator(),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Autenticando...',
+            key: Key('attendant-access-authenticating'),
+            textAlign: TextAlign.center,
+          ),
+        ],
+        const SizedBox(height: 20),
+        Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextFormField(
+                key: const Key('attendant-email-field'),
+                controller: _emailController,
+                enabled: !isAuthenticating,
+                keyboardType: TextInputType.emailAddress,
+                textInputAction: TextInputAction.next,
+                autocorrect: false,
+                decoration: const InputDecoration(
+                  labelText: 'E-mail',
+                  border: OutlineInputBorder(),
+                ),
+                validator: _validateEmail,
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                key: const Key('attendant-password-field'),
+                controller: _passwordController,
+                enabled: !isAuthenticating,
+                obscureText: true,
+                enableSuggestions: false,
+                autocorrect: false,
+                textInputAction: TextInputAction.done,
+                decoration: const InputDecoration(
+                  labelText: 'Senha',
+                  border: OutlineInputBorder(),
+                ),
+                validator: _validatePassword,
+                onFieldSubmitted: (_) {
+                  if (!isAuthenticating) {
+                    _submitLogin();
+                  }
+                },
+              ),
+              const SizedBox(height: 20),
+              FilledButton.icon(
+                key: const Key('attendant-login-button'),
+                onPressed: isAuthenticating ? null : _submitLogin,
+                icon: isAuthenticating
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.login),
+                label: Text(isAuthenticating ? 'Entrando...' : 'Entrar'),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  String? _validateEmail(String? value) {
+    final email = value?.trim() ?? '';
+    if (email.isEmpty) {
+      return 'Informe seu e-mail.';
+    }
+    if (!_emailPattern.hasMatch(email)) {
+      return 'Informe um e-mail válido.';
+    }
+    return null;
+  }
+
+  String? _validatePassword(String? value) {
+    if (value == null || value.isEmpty) {
+      return 'Informe sua senha.';
+    }
+    return null;
+  }
+
+  Future<void> _submitLogin() async {
+    if (widget.controller.state.value is! AuthUnauthenticated) {
+      return;
+    }
+    if (!(_formKey.currentState?.validate() ?? false)) {
+      return;
+    }
+
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+    try {
+      await _runControllerAction(
+        () => widget.controller.login(email: email, password: password),
+        diagnosticMessage: 'Falha inesperada ao autenticar o atendente.',
+        contextDescription: 'ao realizar login do atendente',
+      );
+    } finally {
+      if (mounted) {
+        _passwordController.clear();
+      }
+    }
   }
 
   Widget _loadingPanel(String message) {
@@ -193,17 +335,28 @@ class AttendantAccessPage extends StatelessWidget {
             textAlign: TextAlign.center,
           ),
         ],
+        const SizedBox(height: 20),
+        FilledButton.icon(
+          key: const Key('attendant-logout-button'),
+          onPressed: () => _runControllerAction(
+            widget.controller.logout,
+            diagnosticMessage: 'Falha inesperada ao encerrar a sessão.',
+            contextDescription: 'ao realizar logout do atendente',
+          ),
+          icon: const Icon(Icons.logout),
+          label: const Text('Sair'),
+        ),
       ],
     );
   }
 
-  Future<void> _runRecovery(
-    Future<void> Function() recovery, {
+  Future<void> _runControllerAction(
+    Future<void> Function() action, {
     required String diagnosticMessage,
     required String contextDescription,
   }) async {
     try {
-      await recovery();
+      await action();
     } catch (_, stackTrace) {
       FlutterError.reportError(
         FlutterErrorDetails(
