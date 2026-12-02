@@ -1,5 +1,10 @@
+import 'dart:async';
+
 import 'package:fila_atendimento/core/config/api_config.dart';
 import 'package:fila_atendimento/core/network/api_client.dart';
+import 'package:fila_atendimento/features/auth/auth_controller.dart';
+import 'package:fila_atendimento/features/auth/data/attendant_token_storage.dart';
+import 'package:fila_atendimento/features/auth/data/auth_repository.dart';
 import 'package:fila_atendimento/features/home/home_page.dart';
 import 'package:fila_atendimento/features/queue/data/client_token_storage.dart';
 import 'package:fila_atendimento/features/queue/data/meeting_link_launcher.dart';
@@ -17,10 +22,12 @@ class FilaAtendimentoApp extends StatefulWidget {
   const FilaAtendimentoApp({
     super.key,
     this.controller,
+    this.authController,
     this.meetingLinkLauncher,
   });
 
   final QueueController? controller;
+  final AuthController? authController;
   final MeetingLinkLauncher? meetingLinkLauncher;
 
   @override
@@ -29,6 +36,7 @@ class FilaAtendimentoApp extends StatefulWidget {
 
 class _FilaAtendimentoAppState extends State<FilaAtendimentoApp> {
   late final QueueController _controller;
+  late final AuthController _authController;
   late final MeetingLinkLauncher _meetingLinkLauncher;
   ApiClient? _ownedApiClient;
 
@@ -38,18 +46,50 @@ class _FilaAtendimentoAppState extends State<FilaAtendimentoApp> {
     _meetingLinkLauncher =
         widget.meetingLinkLauncher ?? UrlLauncherMeetingLinkLauncher();
     final suppliedController = widget.controller;
-    if (suppliedController != null) {
+    final suppliedAuthController = widget.authController;
+    if (suppliedController != null && suppliedAuthController != null) {
       _controller = suppliedController;
-      return;
+      _authController = suppliedAuthController;
+    } else {
+      final apiClient = ApiClient(config: ApiConfig());
+      _ownedApiClient = apiClient;
+      _controller = suppliedController ??
+          QueueController(
+            queueRepository: QueueRepository(apiClient),
+            ticketRepository: TicketRepository(apiClient),
+            tokenStorage: FlutterSecureClientTokenStorage(),
+          );
+      _authController = suppliedAuthController ??
+          AuthController(
+            authRepository: AuthRepository(apiClient),
+            tokenStorage: FlutterSecureAttendantTokenStorage(),
+          );
     }
 
-    final apiClient = ApiClient(config: ApiConfig());
-    _ownedApiClient = apiClient;
-    _controller = QueueController(
-      queueRepository: QueueRepository(apiClient),
-      ticketRepository: TicketRepository(apiClient),
-      tokenStorage: FlutterSecureClientTokenStorage(),
-    );
+    _startAttendantSessionRestoration();
+  }
+
+  void _startAttendantSessionRestoration() {
+    unawaited(_initializeAttendantSession());
+  }
+
+  Future<void> _initializeAttendantSession() async {
+    try {
+      await _authController.initialize();
+    } catch (_, stackTrace) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: StateError(
+            'Falha inesperada ao inicializar a autenticação do atendente.',
+          ),
+          stack: stackTrace,
+          library: 'fila-atendimento',
+          context: ErrorDescription(
+            'ao restaurar a sessão do atendente em segundo plano',
+          ),
+        ),
+      );
+    }
   }
 
   @override

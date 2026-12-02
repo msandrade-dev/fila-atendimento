@@ -1,6 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fila_atendimento/core/config/api_config.dart';
+import 'package:fila_atendimento/core/network/api_client.dart';
+import 'package:fila_atendimento/features/auth/auth_controller.dart';
+import 'package:fila_atendimento/features/auth/data/attendant_token_storage.dart';
+import 'package:fila_atendimento/features/auth/data/auth_repository.dart';
 import 'package:fila_atendimento/features/queue/queue_controller.dart';
 import 'package:fila_atendimento/main.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +15,8 @@ import 'package:http/testing.dart';
 
 import 'features/queue/test_support.dart';
 
+const _attendantToken = 'token-atendente-falso';
+
 void main() {
   testWidgets('exibe a tela inicial e orienta o cliente às filas',
       (tester) async {
@@ -18,6 +25,7 @@ void main() {
     await tester.pumpWidget(
       FilaAtendimentoApp(
         controller: controllerFor(client: client, tokenStorage: storage),
+        authController: _authControllerFor(client),
       ),
     );
     await tester.pumpAndSettle();
@@ -60,6 +68,7 @@ void main() {
     await tester.pumpWidget(
       FilaAtendimentoApp(
         controller: controller,
+        authController: _authControllerFor(client),
         meetingLinkLauncher: launcher,
       ),
     );
@@ -121,6 +130,7 @@ void main() {
     await tester.pumpWidget(
       FilaAtendimentoApp(
         controller: controllerFor(client: client, tokenStorage: storage),
+        authController: _authControllerFor(client),
       ),
     );
     await tester.pump();
@@ -175,7 +185,12 @@ void main() {
     });
     final controller = controllerFor(client: client, tokenStorage: storage);
 
-    await tester.pumpWidget(FilaAtendimentoApp(controller: controller));
+    await tester.pumpWidget(
+      FilaAtendimentoApp(
+        controller: controller,
+        authController: _authControllerFor(client),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('open-queue-button')));
     await tester.pumpAndSettle();
@@ -230,7 +245,12 @@ void main() {
     });
     final controller = controllerFor(client: client, tokenStorage: storage);
 
-    await tester.pumpWidget(FilaAtendimentoApp(controller: controller));
+    await tester.pumpWidget(
+      FilaAtendimentoApp(
+        controller: controller,
+        authController: _authControllerFor(client),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('open-queue-button')));
     await tester.pumpAndSettle();
@@ -265,4 +285,272 @@ void main() {
     expect(cancellationRequests, 1);
     client.close();
   });
+
+  testWidgets('apresenta a Home pública enquanto a restauração aguarda',
+      (tester) async {
+    final client = MockClient((_) async => http.Response('[]', 200));
+    final attendantStorage = _MemoryAttendantTokenStorage()
+      ..readGate = Completer<String?>();
+    final authController = _authControllerFor(
+      client,
+      storage: attendantStorage,
+    );
+
+    await tester.pumpWidget(
+      FilaAtendimentoApp(
+        controller: controllerFor(
+          client: client,
+          tokenStorage: MemoryClientTokenStorage(),
+        ),
+        authController: authController,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(attendantStorage.reads, 1);
+    expect(attendantStorage.readGate!.isCompleted, isFalse);
+    expect(find.byKey(const Key('app-name')), findsOneWidget);
+    expect(find.byKey(const Key('open-queue-button')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    client.close();
+  });
+
+  testWidgets(
+      'restauração do atendente não impede inicialização nem acesso do cliente',
+      (tester) async {
+    final client = MockClient((request) async {
+      if (request.url.path == '/queues') {
+        return http.Response('[]', 200);
+      }
+      return http.Response('{}', 404);
+    });
+    final clientStorage = MemoryClientTokenStorage();
+    final attendantStorage = _MemoryAttendantTokenStorage()
+      ..readGate = Completer<String?>();
+    final authController = _authControllerFor(
+      client,
+      storage: attendantStorage,
+    );
+
+    await tester.pumpWidget(
+      FilaAtendimentoApp(
+        controller: controllerFor(
+          client: client,
+          tokenStorage: clientStorage,
+        ),
+        authController: authController,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(attendantStorage.reads, 1);
+    expect(attendantStorage.readGate!.isCompleted, isFalse);
+    expect(clientStorage.reads, 1);
+    expect(find.byKey(const Key('open-queue-button')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('open-queue-button')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('empty-queues')), findsOneWidget);
+    expect(attendantStorage.readGate!.isCompleted, isFalse);
+    client.close();
+  });
+
+  testWidgets('mantém a instância injetada e inicia restore uma única vez',
+      (tester) async {
+    final client = MockClient((_) async => http.Response('[]', 200));
+    final attendantStorage = _MemoryAttendantTokenStorage()
+      ..readGate = Completer<String?>();
+    final authController = _CountingAuthController(
+      authRepository: AuthRepository(
+        ApiClient(
+          config: ApiConfig(baseUrl: 'http://localhost:3000'),
+          client: client,
+        ),
+      ),
+      tokenStorage: attendantStorage,
+    );
+    final queueController = controllerFor(
+      client: client,
+      tokenStorage: MemoryClientTokenStorage(),
+    );
+
+    await tester.pumpWidget(
+      FilaAtendimentoApp(
+        controller: queueController,
+        authController: authController,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(
+      FilaAtendimentoApp(
+        controller: queueController,
+        authController: authController,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(authController.initializeCalls, 1);
+    expect(attendantStorage.reads, 1);
+    expect(find.byKey(const Key('app-name')), findsOneWidget);
+    client.close();
+  });
+
+  testWidgets('reporta falha inesperada sem expor detalhes à interface',
+      (tester) async {
+    final previousErrorHandler = FlutterError.onError;
+    final reportedErrors = <FlutterErrorDetails>[];
+    FlutterError.onError = reportedErrors.add;
+    addTearDown(() => FlutterError.onError = previousErrorHandler);
+
+    final client = MockClient((_) async => http.Response('[]', 200));
+    final attendantStorage = _MemoryAttendantTokenStorage()
+      ..readFailure = StateError('detalhe-sensivel-falso');
+    final authController = _authControllerFor(
+      client,
+      storage: attendantStorage,
+    );
+
+    await tester.pumpWidget(
+      FilaAtendimentoApp(
+        controller: controllerFor(
+          client: client,
+          tokenStorage: MemoryClientTokenStorage(),
+        ),
+        authController: authController,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(authController.state.value, isA<AuthStorageReadFailed>());
+    expect(reportedErrors, hasLength(1));
+    expect(
+      reportedErrors.single.exception.toString(),
+      contains('Falha inesperada ao inicializar'),
+    );
+    expect(
+      reportedErrors.single.exception.toString(),
+      isNot(contains('detalhe-sensivel-falso')),
+    );
+    expect(find.byKey(const Key('app-name')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    client.close();
+  });
+
+  testWidgets('mantém independentes as credenciais de cliente e atendente',
+      (tester) async {
+    final authorizationByPath = <String, String?>{};
+    final client = MockClient((request) async {
+      authorizationByPath[request.url.path] = request.headers['authorization'];
+      if (request.url.path == '/tickets/me') {
+        return http.Response(jsonEncode(ticketJson()), 200);
+      }
+      if (request.url.path == '/auth/me') {
+        return http.Response(jsonEncode(_attendantJson()), 200);
+      }
+      return http.Response('{}', 404);
+    });
+    final clientStorage = MemoryClientTokenStorage()..token = testAccessToken;
+    final attendantStorage = _MemoryAttendantTokenStorage()
+      ..token = _attendantToken;
+
+    await tester.pumpWidget(
+      FilaAtendimentoApp(
+        controller: controllerFor(
+          client: client,
+          tokenStorage: clientStorage,
+        ),
+        authController: _authControllerFor(
+          client,
+          storage: attendantStorage,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      authorizationByPath['/tickets/me'],
+      'Bearer $testAccessToken',
+    );
+    expect(
+      authorizationByPath['/auth/me'],
+      'Bearer $_attendantToken',
+    );
+    expect(clientStorage.token, testAccessToken);
+    expect(attendantStorage.token, _attendantToken);
+    client.close();
+  });
+}
+
+AuthController _authControllerFor(
+  http.Client client, {
+  _MemoryAttendantTokenStorage? storage,
+}) {
+  return AuthController(
+    authRepository: AuthRepository(
+      ApiClient(
+        config: ApiConfig(baseUrl: 'http://localhost:3000'),
+        client: client,
+      ),
+    ),
+    tokenStorage: storage ?? _MemoryAttendantTokenStorage(),
+  );
+}
+
+Map<String, dynamic> _attendantJson() {
+  return {
+    'id': '22222222-2222-4222-8222-222222222222',
+    'name': 'Atendente Exemplo',
+    'email': 'atendente@example.com',
+    'role': 'ADMIN',
+    'isActive': true,
+    'createdAt': '2026-12-01T10:00:00.000Z',
+    'updatedAt': '2026-12-01T10:30:00.000Z',
+  };
+}
+
+class _MemoryAttendantTokenStorage implements AttendantTokenStorage {
+  String? token;
+  int reads = 0;
+  Completer<String?>? readGate;
+  Object? readFailure;
+
+  @override
+  Future<String?> readToken() async {
+    reads++;
+    final failure = readFailure;
+    if (failure != null) {
+      throw failure;
+    }
+    final gate = readGate;
+    if (gate != null) {
+      return gate.future;
+    }
+    return token;
+  }
+
+  @override
+  Future<void> saveToken(String value) async {
+    token = value;
+  }
+
+  @override
+  Future<void> deleteToken() async {
+    token = null;
+  }
+}
+
+class _CountingAuthController extends AuthController {
+  _CountingAuthController({
+    required super.authRepository,
+    required super.tokenStorage,
+  });
+
+  int initializeCalls = 0;
+
+  @override
+  Future<void> initialize() {
+    initializeCalls++;
+    return super.initialize();
+  }
 }
