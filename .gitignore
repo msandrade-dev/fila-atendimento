@@ -47,3 +47,6 @@ app.*.map.json
 backend/.env
 backend/node_modules/
 backend/dist/
+
+# Configurações locais do Visual Studio Code
+.vscode/
