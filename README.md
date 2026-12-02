@@ -6,12 +6,17 @@ O objetivo é oferecer uma solução simples para clientes entrarem em uma fila 
 
 ## Status do projeto
 
-**Em desenvolvimento — integração do fluxo do cliente com a API REST.**
+**Em desenvolvimento — integração do fluxo do cliente e da consulta operacional com a API REST.**
 
 O cliente pode consultar filas ativas, entrar em uma fila sem criar conta,
 acompanhar a senha e a posição retornadas pelo backend, atualizar manualmente o
 ticket e cancelar uma senha ainda aguardando. O estado reativo é gerenciado com
 Flutter Signals.
+
+Atendentes autenticados podem consultar filas ativas e inativas, selecionar uma
+fila ativa e visualizar os tickets do dia, com atualização manual. A interface
+operacional ainda é somente de leitura; as ações de atendimento permanecem fora
+do aplicativo Flutter nesta etapa.
 
 O token privado do ticket é guardado com `flutter_secure_storage`, enviado
 somente no cabeçalho Bearer e removido após cancelamento confirmado ou rejeição

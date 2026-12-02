@@ -1,15 +1,19 @@
 import 'package:fila_atendimento/features/auth/auth_controller.dart';
 import 'package:fila_atendimento/features/auth/models/attendant_model.dart';
+import 'package:fila_atendimento/features/operations/operations_controller.dart';
+import 'package:fila_atendimento/features/operations/operations_page.dart';
 import 'package:flutter/material.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 class AttendantAccessPage extends StatefulWidget {
   const AttendantAccessPage({
     required this.controller,
+    this.operationsController,
     super.key,
   });
 
   final AuthController controller;
+  final OperationsController? operationsController;
 
   @override
   State<AttendantAccessPage> createState() => _AttendantAccessPageState();
@@ -333,6 +337,24 @@ class _AttendantAccessPageState extends State<AttendantAccessPage> {
             message,
             key: const Key('attendant-access-message'),
             textAlign: TextAlign.center,
+          ),
+        ],
+        if (widget.operationsController != null) ...[
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            key: const Key('open-operations-page-button'),
+            onPressed: widget.controller.state.value is AuthAuthenticated
+                ? () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (context) => OperationsPage(
+                          controller: widget.operationsController!,
+                          authController: widget.controller,
+                        ),
+                      ),
+                    )
+                : null,
+            icon: const Icon(Icons.view_list_outlined),
+            label: const Text('Consultar filas e tickets'),
           ),
         ],
         const SizedBox(height: 20),

@@ -1,5 +1,6 @@
 import 'package:fila_atendimento/features/auth/attendant_access_page.dart';
 import 'package:fila_atendimento/features/auth/auth_controller.dart';
+import 'package:fila_atendimento/features/operations/operations_controller.dart';
 import 'package:fila_atendimento/features/queue/data/meeting_link_launcher.dart';
 import 'package:fila_atendimento/features/queue/queue_controller.dart';
 import 'package:fila_atendimento/features/queue/queue_page.dart';
@@ -10,12 +11,14 @@ class HomePage extends StatefulWidget {
   const HomePage({
     required this.controller,
     required this.authController,
+    required this.operationsController,
     required this.meetingLinkLauncher,
     super.key,
   });
 
   final QueueController controller;
   final AuthController authController;
+  final OperationsController operationsController;
   final MeetingLinkLauncher meetingLinkLauncher;
 
   @override
@@ -175,6 +178,8 @@ class _HomePageState extends State<HomePage> {
                                   MaterialPageRoute<void>(
                                     builder: (context) => AttendantAccessPage(
                                       controller: widget.authController,
+                                      operationsController:
+                                          widget.operationsController,
                                     ),
                                   ),
                                 );
