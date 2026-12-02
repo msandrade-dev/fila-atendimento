@@ -81,6 +81,13 @@ final class AuthCredentialCleanupPending extends AuthState {
   final String message;
 }
 
+final class AuthSessionUnavailableException implements Exception {
+  const AuthSessionUnavailableException();
+
+  @override
+  String toString() => 'AuthSessionUnavailableException';
+}
+
 class AuthController {
   AuthController({
     required AuthRepository authRepository,
@@ -104,6 +111,37 @@ class AuthController {
   Future<void>? _logoutOperation;
   Future<void>? _cleanupOperation;
   Future<void> _storageMutationQueue = Future<void>.value();
+
+  /// Executa uma chamada de dados com a credencial da sessão autenticada.
+  ///
+  /// O callback deve permanecer na camada de dados e usar o token apenas para
+  /// montar o cabeçalho de autorização. A credencial nunca é publicada em um
+  /// Signal ou devolvida pela operação.
+  Future<T> withAuthenticatedRequest<T>(
+    Future<T> Function(String attendantToken) request,
+  ) async {
+    final currentState = state.value;
+    final token = _attendantToken;
+    final generation = _generation;
+    if (currentState is! AuthAuthenticated || token == null) {
+      throw const AuthSessionUnavailableException();
+    }
+
+    final T result;
+    try {
+      result = await request(token);
+    } on ApiException catch (error) {
+      if (error.kind == ApiErrorKind.authentication) {
+        await _invalidateSessionForRequest(generation, token);
+      }
+      rethrow;
+    }
+
+    if (!_isAuthenticatedSession(generation, token)) {
+      throw const AuthSessionUnavailableException();
+    }
+    return result;
+  }
 
   Future<void> initialize() {
     final pending = _initialization;
@@ -565,6 +603,26 @@ class AuthController {
   }
 
   bool _isCurrent(int generation) => generation == _generation;
+
+  bool _isAuthenticatedSession(int generation, String token) =>
+      _isCurrent(generation) &&
+      _attendantToken == token &&
+      state.value is AuthAuthenticated;
+
+  Future<void> _invalidateSessionForRequest(
+    int generation,
+    String token,
+  ) async {
+    if (!_isAuthenticatedSession(generation, token)) {
+      return;
+    }
+
+    final invalidationGeneration = ++_generation;
+    await _beginCredentialCleanup(
+      AuthCleanupReason.invalidSession,
+      invalidationGeneration,
+    );
+  }
 
   String _cleanupMessage(AuthCleanupReason reason) {
     return switch (reason) {

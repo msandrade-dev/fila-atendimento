@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:fila_atendimento/core/config/api_config.dart';
+import 'package:fila_atendimento/core/errors/api_exception.dart';
 import 'package:fila_atendimento/core/network/api_client.dart';
 import 'package:fila_atendimento/features/auth/auth_controller.dart';
 import 'package:fila_atendimento/features/auth/data/attendant_token_storage.dart';
@@ -78,6 +79,63 @@ AuthController _controller({
     tokenStorage: storage,
   );
 }
+
+typedef _ResponseHandler = Future<http.Response> Function(
+  http.Request request,
+);
+
+class _AuthenticatedControllerFixture {
+  const _AuthenticatedControllerFixture({
+    required this.client,
+    required this.controller,
+    required this.storage,
+    required this.requestPaths,
+  });
+
+  final MockClient client;
+  final AuthController controller;
+  final _MemoryAttendantTokenStorage storage;
+  final List<String> requestPaths;
+
+  int get logoutRequests =>
+      requestPaths.where((path) => path == '/auth/logout').length;
+}
+
+_AuthenticatedControllerFixture _authenticatedControllerFixture({
+  _MemoryAttendantTokenStorage? storage,
+  _ResponseHandler? onLogout,
+  _ResponseHandler? onLogin,
+}) {
+  final tokenStorage = storage ??
+      (_MemoryAttendantTokenStorage()..attendantToken = _attendantToken);
+  final requestPaths = <String>[];
+  final client = MockClient((request) async {
+    requestPaths.add(request.url.path);
+    if (request.url.path == '/auth/me') {
+      return _jsonResponse(_attendantJson());
+    }
+    if (request.url.path == '/auth/logout') {
+      return onLogout?.call(request) ?? http.Response('', 204);
+    }
+    if (request.url.path == '/auth/login') {
+      return onLogin?.call(request) ??
+          _jsonResponse(_sessionJson(token: _newAttendantToken));
+    }
+    return _apiError(404, code: 'NOT_FOUND');
+  });
+
+  return _AuthenticatedControllerFixture(
+    client: client,
+    controller: _controller(client: client, storage: tokenStorage),
+    storage: tokenStorage,
+    requestPaths: requestPaths,
+  );
+}
+
+const _unauthorizedException = ApiException(
+  kind: ApiErrorKind.authentication,
+  message: 'A sessão não foi aceita.',
+);
 
 void main() {
   group('AuthController restauração', () {
@@ -711,6 +769,374 @@ void main() {
   });
 
   group('AuthController concorrência e privacidade', () {
+    test('rejeita execução sem sessão sem chamar o callback', () async {
+      final client = MockClient((_) async => _jsonResponse(_sessionJson()));
+      addTearDown(client.close);
+      final controller = _controller(
+        client: client,
+        storage: _MemoryAttendantTokenStorage(),
+      );
+      await controller.initialize();
+
+      var callbackCalls = 0;
+      await expectLater(
+        controller.withAuthenticatedRequest<String>((_) async {
+          callbackCalls++;
+          return 'resultado';
+        }),
+        throwsA(isA<AuthSessionUnavailableException>()),
+      );
+
+      expect(callbackCalls, 0);
+      expect(controller.state.value, isA<AuthUnauthenticated>());
+    });
+
+    test('duas respostas 401 simultâneas invalidam e limpam uma vez', () async {
+      final fixture = _authenticatedControllerFixture();
+      addTearDown(fixture.client.close);
+      final deleteStarted = Completer<void>();
+      final deleteGate = Completer<void>();
+      fixture.storage
+        ..deleteStarted = deleteStarted
+        ..deleteGate = deleteGate;
+      await fixture.controller.initialize();
+
+      var callbackCalls = 0;
+      Future<String> unauthorized(String token) {
+        expect(token, _attendantToken);
+        callbackCalls++;
+        return Future<String>.error(_unauthorizedException);
+      }
+
+      final first = fixture.controller.withAuthenticatedRequest(unauthorized);
+      final second = fixture.controller.withAuthenticatedRequest(unauthorized);
+      final firstExpectation = expectLater(first, throwsA(isA<ApiException>()));
+      final secondExpectation =
+          expectLater(second, throwsA(isA<ApiException>()));
+      await deleteStarted.future;
+
+      expect(callbackCalls, 2);
+      expect(fixture.storage.deletes, 1);
+      expect(
+          fixture.controller.state.value, isA<AuthCredentialCleanupPending>());
+      expect(fixture.logoutRequests, 0);
+
+      deleteGate.complete();
+      await Future.wait([firstExpectation, secondExpectation]);
+
+      expect(fixture.storage.deletes, 1);
+      expect(fixture.storage.attendantToken, isNull);
+      expect(fixture.controller.state.value, isA<AuthUnauthenticated>());
+    });
+
+    test('401 recebido durante logout não interfere na operação de logout',
+        () async {
+      final logoutResponse = Completer<http.Response>();
+      final logoutStarted = Completer<void>();
+      final fixture = _authenticatedControllerFixture(
+        onLogout: (_) {
+          logoutStarted.complete();
+          return logoutResponse.future;
+        },
+      );
+      addTearDown(fixture.client.close);
+      await fixture.controller.initialize();
+      final operationResponse = Completer<String>();
+      final operation = fixture.controller.withAuthenticatedRequest(
+        (_) => operationResponse.future,
+      );
+      final operationExpectation =
+          expectLater(operation, throwsA(isA<ApiException>()));
+
+      final logout = fixture.controller.logout();
+      await logoutStarted.future;
+      expect(fixture.controller.state.value, isA<AuthLoggingOut>());
+
+      operationResponse.completeError(_unauthorizedException);
+      await operationExpectation;
+      expect(fixture.controller.state.value, isA<AuthLoggingOut>());
+      expect(fixture.storage.deletes, 0);
+
+      logoutResponse.complete(http.Response('', 204));
+      await logout;
+      expect(fixture.controller.state.value, isA<AuthUnauthenticated>());
+      expect(fixture.storage.deletes, 1);
+      expect(fixture.logoutRequests, 1);
+    });
+
+    test('401 tardio da sessão A não invalida a sessão B', () async {
+      final fixture = _authenticatedControllerFixture();
+      addTearDown(fixture.client.close);
+      await fixture.controller.initialize();
+      final operationResponse = Completer<String>();
+      final operation = fixture.controller.withAuthenticatedRequest(
+        (_) => operationResponse.future,
+      );
+      final operationExpectation =
+          expectLater(operation, throwsA(isA<ApiException>()));
+
+      await fixture.controller.logout();
+      await fixture.controller.login(
+        email: 'atendente@example.com',
+        password: _password,
+      );
+      expect(fixture.controller.state.value, isA<AuthAuthenticated>());
+      expect(fixture.storage.attendantToken, _newAttendantToken);
+      final deletesAfterLogin = fixture.storage.deletes;
+
+      operationResponse.completeError(_unauthorizedException);
+      await operationExpectation;
+
+      expect(fixture.controller.state.value, isA<AuthAuthenticated>());
+      expect(fixture.storage.attendantToken, _newAttendantToken);
+      expect(fixture.storage.deletes, deletesAfterLogin);
+      expect(fixture.storage.operationLog, [
+        'delete:start',
+        'delete:complete',
+        'save:start',
+        'save:complete',
+      ]);
+      expect(fixture.logoutRequests, 1);
+    });
+
+    test('descarta sucesso da requisição após logout', () async {
+      final fixture = _authenticatedControllerFixture();
+      addTearDown(fixture.client.close);
+      await fixture.controller.initialize();
+      final operationResponse = Completer<String>();
+      final operation = fixture.controller.withAuthenticatedRequest(
+        (_) => operationResponse.future,
+      );
+      final operationExpectation = expectLater(
+        operation,
+        throwsA(isA<AuthSessionUnavailableException>()),
+      );
+
+      await fixture.controller.logout();
+      operationResponse.complete('resultado antigo');
+      await operationExpectation;
+
+      expect(fixture.controller.state.value, isA<AuthUnauthenticated>());
+      expect(fixture.storage.attendantToken, isNull);
+      expect(fixture.storage.deletes, 1);
+    });
+
+    test('descarta sucesso antigo sem apagar a credencial da nova sessão',
+        () async {
+      final fixture = _authenticatedControllerFixture();
+      addTearDown(fixture.client.close);
+      await fixture.controller.initialize();
+      final operationResponse = Completer<String>();
+      final operation = fixture.controller.withAuthenticatedRequest(
+        (_) => operationResponse.future,
+      );
+      final operationExpectation = expectLater(
+        operation,
+        throwsA(isA<AuthSessionUnavailableException>()),
+      );
+
+      await fixture.controller.logout();
+      await fixture.controller.login(
+        email: 'atendente@example.com',
+        password: _password,
+      );
+      expect(fixture.storage.operationLog, [
+        'delete:start',
+        'delete:complete',
+        'save:start',
+        'save:complete',
+      ]);
+
+      operationResponse.complete('resultado antigo');
+      await operationExpectation;
+
+      expect(fixture.controller.state.value, isA<AuthAuthenticated>());
+      expect(fixture.storage.attendantToken, _newAttendantToken);
+      expect(fixture.storage.deletes, 1);
+      expect(fixture.storage.operationLog.last, 'save:complete');
+    });
+
+    test('401 com falha de limpeza fica pendente e retry é somente local',
+        () async {
+      final fixture = _authenticatedControllerFixture(
+        storage: _MemoryAttendantTokenStorage()
+          ..attendantToken = _attendantToken
+          ..deleteFailuresRemaining = 1,
+      );
+      addTearDown(fixture.client.close);
+      await fixture.controller.initialize();
+      var callbackCalls = 0;
+
+      await expectLater(
+        fixture.controller.withAuthenticatedRequest<String>((_) {
+          callbackCalls++;
+          return Future<String>.error(_unauthorizedException);
+        }),
+        throwsA(isA<ApiException>()),
+      );
+
+      expect(
+        fixture.controller.state.value,
+        isA<AuthCredentialCleanupPending>().having(
+          (state) => state.reason,
+          'reason',
+          AuthCleanupReason.invalidSession,
+        ),
+      );
+      expect(fixture.storage.attendantToken, _attendantToken);
+      expect(fixture.storage.deletes, 1);
+      expect(fixture.logoutRequests, 0);
+
+      await fixture.controller.retryCredentialCleanup();
+
+      expect(fixture.controller.state.value, isA<AuthUnauthenticated>());
+      expect(fixture.storage.attendantToken, isNull);
+      expect(fixture.storage.deletes, 2);
+      expect(callbackCalls, 1);
+      expect(fixture.logoutRequests, 0);
+    });
+
+    test('login permanece bloqueado enquanto a limpeza por 401 está pendente',
+        () async {
+      final fixture = _authenticatedControllerFixture();
+      addTearDown(fixture.client.close);
+      final deleteStarted = Completer<void>();
+      final deleteGate = Completer<void>();
+      fixture.storage
+        ..deleteStarted = deleteStarted
+        ..deleteGate = deleteGate;
+      await fixture.controller.initialize();
+      final request = fixture.controller.withAuthenticatedRequest<String>(
+        (_) => Future<String>.error(_unauthorizedException),
+      );
+      final requestExpectation =
+          expectLater(request, throwsA(isA<ApiException>()));
+      await deleteStarted.future;
+
+      await fixture.controller.login(
+        email: 'atendente@example.com',
+        password: _password,
+      );
+      expect(fixture.requestPaths, ['/auth/me']);
+      expect(
+          fixture.controller.state.value, isA<AuthCredentialCleanupPending>());
+
+      deleteGate.complete();
+      await requestExpectation;
+      await fixture.controller.login(
+        email: 'atendente@example.com',
+        password: _password,
+      );
+
+      expect(fixture.requestPaths, ['/auth/me', '/auth/login']);
+      expect(fixture.controller.state.value, isA<AuthAuthenticated>());
+      expect(fixture.storage.attendantToken, _newAttendantToken);
+    });
+
+    test('sucesso operacional concorrente com logout falho não regride sessão',
+        () async {
+      final logoutResponse = Completer<http.Response>();
+      final logoutStarted = Completer<void>();
+      final fixture = _authenticatedControllerFixture(
+        onLogout: (_) {
+          logoutStarted.complete();
+          return logoutResponse.future;
+        },
+      );
+      addTearDown(fixture.client.close);
+      await fixture.controller.initialize();
+      final operationResponse = Completer<String>();
+      final operation = fixture.controller.withAuthenticatedRequest(
+        (_) => operationResponse.future,
+      );
+      final operationExpectation = expectLater(
+        operation,
+        throwsA(isA<AuthSessionUnavailableException>()),
+      );
+
+      final logout = fixture.controller.logout();
+      await logoutStarted.future;
+      operationResponse.complete('sucesso tardio');
+      await operationExpectation;
+      expect(fixture.storage.deletes, 0);
+
+      logoutResponse.complete(_apiError(503, code: 'SERVER_ERROR'));
+      await logout;
+
+      expect(fixture.controller.state.value, isA<AuthAuthenticated>());
+      expect(fixture.storage.attendantToken, _attendantToken);
+      expect(fixture.storage.deletes, 0);
+      expect(fixture.logoutRequests, 1);
+    });
+
+    test('operação iniciada durante restauração não executa callback',
+        () async {
+      final storage = _MemoryAttendantTokenStorage()
+        ..attendantToken = _attendantToken
+        ..readGate = Completer<String?>();
+      final fixture = _authenticatedControllerFixture(storage: storage);
+      addTearDown(fixture.client.close);
+      final restoration = fixture.controller.initialize();
+      var callbackCalls = 0;
+
+      await expectLater(
+        fixture.controller.withAuthenticatedRequest<String>((_) async {
+          callbackCalls++;
+          return 'resultado';
+        }),
+        throwsA(isA<AuthSessionUnavailableException>()),
+      );
+      expect(callbackCalls, 0);
+      expect(fixture.requestPaths, isEmpty);
+
+      storage.readGate!.complete(_attendantToken);
+      await restoration;
+      expect(fixture.controller.state.value, isA<AuthAuthenticated>());
+      expect(fixture.requestPaths, ['/auth/me']);
+    });
+
+    test('erros diferentes de 401 são propagados sem invalidar a sessão',
+        () async {
+      final fixture = _authenticatedControllerFixture();
+      addTearDown(fixture.client.close);
+      await fixture.controller.initialize();
+      final errors = [
+        const ApiException(
+          kind: ApiErrorKind.connection,
+          message: 'Falha de conexão.',
+        ),
+        const ApiException(
+          kind: ApiErrorKind.timeout,
+          message: 'Tempo limite.',
+        ),
+        const ApiException(
+          kind: ApiErrorKind.notFound,
+          message: 'Não encontrado.',
+        ),
+        const ApiException(
+          kind: ApiErrorKind.conflict,
+          message: 'Conflito.',
+        ),
+        const ApiException(
+          kind: ApiErrorKind.server,
+          message: 'Servidor indisponível.',
+        ),
+      ];
+
+      for (final error in errors) {
+        await expectLater(
+          fixture.controller.withAuthenticatedRequest<String>(
+            (_) => Future<String>.error(error),
+          ),
+          throwsA(same(error)),
+        );
+      }
+
+      expect(fixture.controller.state.value, isA<AuthAuthenticated>());
+      expect(fixture.storage.attendantToken, _attendantToken);
+      expect(fixture.storage.deletes, 0);
+    });
+
     test('login simultâneo compartilha uma única requisição HTTP', () async {
       final response = Completer<http.Response>();
       final loginStarted = Completer<void>();
