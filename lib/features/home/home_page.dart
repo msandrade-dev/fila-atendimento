@@ -1,3 +1,5 @@
+import 'package:fila_atendimento/features/admin/attendant_management_controller.dart';
+import 'package:fila_atendimento/features/admin/queue_management_controller.dart';
 import 'package:fila_atendimento/features/auth/attendant_access_page.dart';
 import 'package:fila_atendimento/features/auth/auth_controller.dart';
 import 'package:fila_atendimento/features/operations/operations_controller.dart';
@@ -13,6 +15,8 @@ class HomePage extends StatefulWidget {
     required this.authController,
     required this.operationsController,
     required this.meetingLinkLauncher,
+    this.attendantManagementController,
+    this.queueManagementController,
     super.key,
   });
 
@@ -20,6 +24,8 @@ class HomePage extends StatefulWidget {
   final AuthController authController;
   final OperationsController operationsController;
   final MeetingLinkLauncher meetingLinkLauncher;
+  final AttendantManagementController? attendantManagementController;
+  final QueueManagementController? queueManagementController;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -180,6 +186,10 @@ class _HomePageState extends State<HomePage> {
                                       controller: widget.authController,
                                       operationsController:
                                           widget.operationsController,
+                                      attendantManagementController:
+                                          widget.attendantManagementController,
+                                      queueManagementController:
+                                          widget.queueManagementController,
                                     ),
                                   ),
                                 );
