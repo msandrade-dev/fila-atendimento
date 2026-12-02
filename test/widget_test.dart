@@ -32,7 +32,40 @@ void main() {
 
     expect(find.byKey(const Key('app-name')), findsOneWidget);
     expect(find.byKey(const Key('open-queue-button')), findsOneWidget);
+    expect(find.text('Sou cliente'), findsOneWidget);
     expect(find.text('Consultar filas disponíveis'), findsOneWidget);
+    expect(find.byKey(const Key('open-attendant-area-button')), findsOneWidget);
+    expect(find.text('Sou atendente'), findsOneWidget);
+    expect(find.text('Acessar área do atendente'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    client.close();
+  });
+
+  testWidgets('acessa a página do atendente sem exibir formulário de login',
+      (tester) async {
+    final client = MockClient((_) async => http.Response('{}', 404));
+    await tester.pumpWidget(
+      FilaAtendimentoApp(
+        controller: controllerFor(
+          client: client,
+          tokenStorage: MemoryClientTokenStorage(),
+        ),
+        authController: _authControllerFor(client),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('open-attendant-area-button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Área do atendente'), findsOneWidget);
+    expect(
+        find.text('É necessário autenticar para acessar a área do atendente.'),
+        findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('app-name')), findsOneWidget);
     client.close();
   });
 
@@ -311,6 +344,7 @@ void main() {
     expect(attendantStorage.readGate!.isCompleted, isFalse);
     expect(find.byKey(const Key('app-name')), findsOneWidget);
     expect(find.byKey(const Key('open-queue-button')), findsOneWidget);
+    expect(find.byKey(const Key('open-attendant-area-button')), findsOneWidget);
     expect(tester.takeException(), isNull);
     client.close();
   });
@@ -347,6 +381,7 @@ void main() {
     expect(attendantStorage.readGate!.isCompleted, isFalse);
     expect(clientStorage.reads, 1);
     expect(find.byKey(const Key('open-queue-button')), findsOneWidget);
+    expect(find.byKey(const Key('open-attendant-area-button')), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('open-queue-button')));
     await tester.pumpAndSettle();
@@ -393,6 +428,28 @@ void main() {
     expect(authController.initializeCalls, 1);
     expect(attendantStorage.reads, 1);
     expect(find.byKey(const Key('app-name')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('open-attendant-area-button')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('attendant-access-loading')), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('app-name')), findsOneWidget);
+    expect(attendantStorage.readGate!.isCompleted, isFalse);
+
+    await tester.tap(find.byKey(const Key('open-attendant-area-button')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('attendant-access-loading')), findsOneWidget);
+    attendantStorage.readGate!.complete(null);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('É necessário autenticar para acessar a área do atendente.'),
+      findsOneWidget,
+    );
+    expect(authController.initializeCalls, 1);
+    expect(attendantStorage.reads, 1);
     client.close();
   });
 
@@ -478,6 +535,46 @@ void main() {
     );
     expect(clientStorage.token, testAccessToken);
     expect(attendantStorage.token, _attendantToken);
+    client.close();
+  });
+
+  testWidgets('sessão de atendente restaurada não altera a entrada pública',
+      (tester) async {
+    final client = MockClient((request) async {
+      if (request.url.path == '/auth/me') {
+        return http.Response(jsonEncode(_attendantJson()), 200);
+      }
+      return http.Response('{}', 404);
+    });
+    final attendantStorage = _MemoryAttendantTokenStorage()
+      ..token = _attendantToken;
+
+    await tester.pumpWidget(
+      FilaAtendimentoApp(
+        controller: controllerFor(
+          client: client,
+          tokenStorage: MemoryClientTokenStorage(),
+        ),
+        authController: _authControllerFor(
+          client,
+          storage: attendantStorage,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('app-name')), findsOneWidget);
+    expect(find.byKey(const Key('open-queue-button')), findsOneWidget);
+    expect(find.byKey(const Key('open-attendant-area-button')), findsOneWidget);
+    expect(find.text('Sessão autenticada'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('open-attendant-area-button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sessão autenticada'), findsOneWidget);
+    expect(find.text('Nome: Atendente Exemplo'), findsOneWidget);
+    expect(find.text('E-mail: atendente@example.com'), findsOneWidget);
+    expect(find.text('Papel: ADMIN'), findsOneWidget);
     client.close();
   });
 }

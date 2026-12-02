@@ -1,3 +1,5 @@
+import 'package:fila_atendimento/features/auth/attendant_access_page.dart';
+import 'package:fila_atendimento/features/auth/auth_controller.dart';
 import 'package:fila_atendimento/features/queue/data/meeting_link_launcher.dart';
 import 'package:fila_atendimento/features/queue/queue_controller.dart';
 import 'package:fila_atendimento/features/queue/queue_page.dart';
@@ -7,11 +9,13 @@ import 'package:signals_flutter/signals_flutter.dart';
 class HomePage extends StatefulWidget {
   const HomePage({
     required this.controller,
+    required this.authController,
     required this.meetingLinkLauncher,
     super.key,
   });
 
   final QueueController controller;
+  final AuthController authController;
   final MeetingLinkLauncher meetingLinkLauncher;
 
   @override
@@ -44,6 +48,12 @@ class _HomePageState extends State<HomePage> {
                     'Atendimento Smart',
                     key: const Key('app-name'),
                     style: Theme.of(context).textTheme.headlineMedium,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Filas organizadas. Atendimento eficiente.',
+                    key: Key('app-slogan'),
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 16),
@@ -117,33 +127,66 @@ class _HomePageState extends State<HomePage> {
                                 label: const Text('Limpar credencial'),
                               ),
                           ],
-                          FilledButton.icon(
-                            key: const Key('open-queue-button'),
-                            onPressed: isRestoring
-                                ? null
-                                : () {
-                                    Navigator.of(context).push(
-                                      MaterialPageRoute<void>(
-                                        builder: (context) => QueuePage(
-                                          controller: widget.controller,
-                                          meetingLinkLauncher:
-                                              widget.meetingLinkLauncher,
+                          SizedBox(
+                            width: double.infinity,
+                            child: FilledButton.icon(
+                              key: const Key('open-queue-button'),
+                              onPressed: isRestoring
+                                  ? null
+                                  : () {
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute<void>(
+                                          builder: (context) => QueuePage(
+                                            controller: widget.controller,
+                                            meetingLinkLauncher:
+                                                widget.meetingLinkLauncher,
+                                          ),
                                         ),
-                                      ),
-                                    );
-                                  },
-                            icon: Icon(
-                              ticket == null
-                                  ? Icons.queue_outlined
-                                  : Icons.confirmation_number_outlined,
+                                      );
+                                    },
+                              icon: Icon(
+                                ticket == null
+                                    ? Icons.queue_outlined
+                                    : Icons.confirmation_number_outlined,
+                              ),
+                              label: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Text('Sou cliente'),
+                                  Text(
+                                    ticket == null
+                                        ? sessionState ==
+                                                ClientSessionState.noCredential
+                                            ? 'Consultar filas disponíveis'
+                                            : 'Ver estado da sessão'
+                                        : 'Acompanhar senha ${ticket.ticketNumber}',
+                                  ),
+                                ],
+                              ),
                             ),
-                            label: Text(
-                              ticket == null
-                                  ? sessionState ==
-                                          ClientSessionState.noCredential
-                                      ? 'Consultar filas disponíveis'
-                                      : 'Ver estado da sessão'
-                                  : 'Acompanhar senha ${ticket.ticketNumber}',
+                          ),
+                          const SizedBox(height: 12),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              key: const Key('open-attendant-area-button'),
+                              onPressed: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (context) => AttendantAccessPage(
+                                      controller: widget.authController,
+                                    ),
+                                  ),
+                                );
+                              },
+                              icon: const Icon(Icons.support_agent_outlined),
+                              label: const Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text('Sou atendente'),
+                                  Text('Acessar área do atendente'),
+                                ],
+                              ),
                             ),
                           ),
                         ],

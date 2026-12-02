@@ -105,6 +105,7 @@ class _FilaAtendimentoAppState extends State<FilaAtendimentoApp> {
       theme: AtendimentoSmartTheme.light(),
       home: HomePage(
         controller: _controller,
+        authController: _authController,
         meetingLinkLauncher: _meetingLinkLauncher,
       ),
     );
