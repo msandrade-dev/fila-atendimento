@@ -1,3 +1,4 @@
+import 'package:fila_atendimento/features/operations/models/meeting_link_model.dart';
 import 'package:fila_atendimento/features/operations/models/operational_ticket_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -135,5 +136,74 @@ void main() {
       ),
       throwsFormatException,
     );
+  });
+
+  test('meetingUrl é opcional e validado quando presente', () {
+    expect(OperationalTicketModel.fromJson(_ticketJson()).meetingUrl, isNull);
+    expect(
+      OperationalTicketModel.fromJson({..._ticketJson(), 'meetingUrl': null})
+          .meetingUrl,
+      isNull,
+    );
+    expect(
+      OperationalTicketModel.fromJson({
+        ..._ticketJson(),
+        'meetingUrl': 'https://meet.google.com/abc-defg-hij',
+      }).meetingUrl,
+      'https://meet.google.com/abc-defg-hij',
+    );
+    for (final invalid in [
+      'http://meet.google.com/abc-defg-hij',
+      'https://zoom.us/j/123',
+      'https://user:pass@meet.google.com/abc',
+      42,
+    ]) {
+      expect(
+        () => OperationalTicketModel.fromJson({
+          ..._ticketJson(),
+          'meetingUrl': invalid,
+        }),
+        throwsFormatException,
+        reason: '$invalid',
+      );
+    }
+  });
+
+  test('converte o link da reunião e rejeita respostas inválidas', () {
+    final link = MeetingLinkModel.fromJson({
+      'ticketId': '33333333-3333-4333-8333-333333333333',
+      'meetingUrl': 'https://meet.google.com/abc-defg-hij',
+      'meetingUrlUpdatedAt': '2026-12-01T10:30:00.000Z',
+      'meetingUrlUpdatedBy': '22222222-2222-4222-8222-222222222222',
+    });
+    expect(link.ticketId, '33333333-3333-4333-8333-333333333333');
+    expect(link.meetingUrl, 'https://meet.google.com/abc-defg-hij');
+    expect(link.updatedAt, DateTime.utc(2026, 12, 1, 10, 30));
+
+    final valid = {
+      'ticketId': '1',
+      'meetingUrl': 'https://meet.google.com/abc-defg-hij',
+      'meetingUrlUpdatedAt': '2026-12-01T10:30:00.000Z',
+    };
+    for (final invalid in [
+      {...valid, 'ticketId': ''},
+      {...valid, 'meetingUrl': 'https://example.com/abc'},
+      {...valid, 'meetingUrlUpdatedAt': 'ontem'},
+      Map.of(valid)..remove('meetingUrlUpdatedAt'),
+    ]) {
+      expect(
+        () => MeetingLinkModel.fromJson(invalid),
+        throwsFormatException,
+      );
+    }
+  });
+
+  test('isGoogleMeetUrl segue a regra do backend', () {
+    expect(isGoogleMeetUrl('https://meet.google.com/abc-defg-hij'), isTrue);
+    expect(isGoogleMeetUrl('  https://meet.google.com/abc-defg-hij '), isTrue);
+    expect(isGoogleMeetUrl('http://meet.google.com/abc-defg-hij'), isFalse);
+    expect(isGoogleMeetUrl('https://meet.google.com.evil.com/abc'), isFalse);
+    expect(isGoogleMeetUrl('https://a:b@meet.google.com/abc'), isFalse);
+    expect(isGoogleMeetUrl('meet.google.com/abc'), isFalse);
   });
 }

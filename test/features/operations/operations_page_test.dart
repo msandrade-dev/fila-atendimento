@@ -228,7 +228,20 @@ void main() {
     expect(find.text('Senha 1'), findsOneWidget);
     expect(find.text('Cliente 1'), findsOneWidget);
     expect(find.text('Aguardando'), findsOneWidget);
-    expect(find.text('Chamado'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('operational-ticket-2')),
+        matching: find.text('Chamado'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('service-panel')),
+        matching: find.text('Chamado'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Em atendimento'), findsOneWidget);
     expect(find.text('Concluído'), findsOneWidget);
     expect(find.text('Cancelado'), findsOneWidget);
@@ -589,4 +602,345 @@ void main() {
     expect(
         find.byKey(const Key('open-operations-page-button')), findsOneWidget);
   });
+
+  group('ações de atendimento', () {
+    Future<_FakeOperationsBackend> openWithBackend(
+      WidgetTester tester,
+      Map<int, String> statuses,
+    ) async {
+      final backend = _FakeOperationsBackend(statuses);
+      final harness = _harness(backend.respond);
+      addTearDown(harness.client.close);
+      tester.view.physicalSize = const Size(400, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(harness.app());
+      await tester.pumpAndSettle();
+      await _openOperations(tester);
+      return backend;
+    }
+
+    Finder inPanel(Finder finder) => find.descendant(
+          of: find.byKey(const Key('service-panel')),
+          matching: finder,
+        );
+
+    testWidgets('chama, inicia e finaliza um atendimento com confirmação',
+        (tester) async {
+      final backend = await openWithBackend(tester, {
+        1: 'WAITING',
+        2: 'WAITING',
+      });
+
+      expect(inPanel(find.text('Atendimento atual')), findsOneWidget);
+      expect(find.text('2 clientes aguardando.'), findsOneWidget);
+      expect(find.byKey(const Key('start-service-button')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('call-next-button')));
+      await tester.pumpAndSettle();
+
+      expect(backend.statuses[1], 'CALLED');
+      expect(find.byKey(const Key('current-ticket-number')), findsOneWidget);
+      expect(inPanel(find.text('Senha 1')), findsOneWidget);
+      expect(inPanel(find.text('Cliente 1')), findsOneWidget);
+      expect(inPanel(find.text('Chamado')), findsOneWidget);
+      expect(find.text('Senha 1 chamada: Cliente 1.'), findsOneWidget);
+      expect(find.byKey(const Key('call-next-button')), findsNothing);
+      expect(find.byKey(const Key('register-no-show-button')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('start-service-button')));
+      await tester.pumpAndSettle();
+
+      expect(backend.statuses[1], 'IN_SERVICE');
+      expect(inPanel(find.text('Em atendimento')), findsOneWidget);
+      expect(find.text('Atendimento da senha 1 iniciado.'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('complete-service-button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Finalizar atendimento?'), findsOneWidget);
+
+      await tester.tap(find.text('Voltar'));
+      await tester.pumpAndSettle();
+      expect(backend.statuses[1], 'IN_SERVICE');
+      expect(backend.actions, ['call-next', 'start:1']);
+
+      await tester.tap(find.byKey(const Key('complete-service-button')));
+      await tester.pumpAndSettle();
+      await tester
+          .tap(find.byKey(const Key('confirm-complete-service-button')));
+      await tester.pumpAndSettle();
+
+      expect(backend.statuses[1], 'COMPLETED');
+      expect(find.text('Atendimento da senha 1 finalizado.'), findsOneWidget);
+      expect(find.byKey(const Key('call-next-button')), findsOneWidget);
+      expect(find.text('1 cliente aguardando.'), findsOneWidget);
+      expect(backend.actions, ['call-next', 'start:1', 'complete:1']);
+    });
+
+    testWidgets('registra ausência somente após confirmação', (tester) async {
+      final backend = await openWithBackend(tester, {1: 'CALLED'});
+
+      expect(inPanel(find.text('Senha 1')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('register-no-show-button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Registrar ausência?'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('confirm-no-show-button')));
+      await tester.pumpAndSettle();
+
+      expect(backend.statuses[1], 'NO_SHOW');
+      expect(backend.actions, ['no-show:1']);
+      expect(find.text('Ausência da senha 1 registrada.'), findsOneWidget);
+      expect(find.text('Nenhum cliente aguardando.'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('operational-ticket-1')),
+          matching: find.text('Não compareceu'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('informa quando não há clientes aguardando', (tester) async {
+      final backend = await openWithBackend(tester, {});
+
+      expect(find.text('Nenhum cliente aguardando.'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('call-next-button')));
+      await tester.pumpAndSettle();
+
+      expect(backend.actions, ['call-next']);
+      expect(
+          find.byKey(const Key('operations-action-message')), findsOneWidget);
+      expect(
+        find.text('Não há clientes aguardando nesta fila.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('conflito mostra o erro do backend e atualiza a lista',
+        (tester) async {
+      final backend = await openWithBackend(tester, {1: 'WAITING'});
+      // Outro atendente chama o cliente depois que a lista foi carregada.
+      backend.statuses[1] = 'CALLED';
+      backend.forceCallNextConflict = true;
+
+      await tester.tap(find.byKey(const Key('call-next-button')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('operations-action-error')), findsOneWidget);
+      expect(
+        find.text('Já existe um ticket chamado ou em atendimento nesta fila'),
+        findsOneWidget,
+      );
+      expect(inPanel(find.text('Senha 1')), findsOneWidget);
+      expect(find.byKey(const Key('start-service-button')), findsOneWidget);
+    });
+
+    testWidgets('cadastra e substitui o link da reunião com validação',
+        (tester) async {
+      final backend = await openWithBackend(tester, {1: 'CALLED'});
+
+      expect(find.byKey(const Key('current-meeting-link')), findsNothing);
+      expect(inPanel(find.text('Cadastrar link')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('edit-meeting-link-button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Link da reunião'), findsOneWidget);
+      expect(find.text('Senha 1 · Cliente 1'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('confirm-meeting-link-button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Informe o link da reunião.'), findsOneWidget);
+
+      for (final invalid in [
+        'https://zoom.us/j/123',
+        'http://meet.google.com/abc-defg-hij',
+        'https://meet.google.com/',
+      ]) {
+        await tester.enterText(
+          find.byKey(const Key('meeting-url-field')),
+          invalid,
+        );
+        await tester.tap(find.byKey(const Key('confirm-meeting-link-button')));
+        await tester.pumpAndSettle();
+        expect(
+          find.text(
+            'Use um link do Google Meet, como https://meet.google.com/abc-defg-hij.',
+          ),
+          findsOneWidget,
+          reason: invalid,
+        );
+      }
+      expect(backend.actions, isEmpty);
+
+      await tester.enterText(
+        find.byKey(const Key('meeting-url-field')),
+        '  https://meet.google.com/abc-defg-hij ',
+      );
+      await tester.tap(find.byKey(const Key('confirm-meeting-link-button')));
+      await tester.pumpAndSettle();
+
+      expect(backend.actions, ['meeting-link:1']);
+      expect(backend.meetingLinks[1], 'https://meet.google.com/abc-defg-hij');
+      expect(find.byKey(const Key('current-meeting-link')), findsOneWidget);
+      expect(
+        inPanel(find.text('https://meet.google.com/abc-defg-hij')),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Link da reunião da senha 1 cadastrado.'),
+        findsOneWidget,
+      );
+      expect(inPanel(find.text('Substituir link')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('edit-meeting-link-button')));
+      await tester.pumpAndSettle();
+      final field = tester.widget<TextField>(
+        find.descendant(
+          of: find.byKey(const Key('meeting-url-field')),
+          matching: find.byType(TextField),
+        ),
+      );
+      expect(field.controller?.text, 'https://meet.google.com/abc-defg-hij');
+      await tester.enterText(
+        find.byKey(const Key('meeting-url-field')),
+        'https://meet.google.com/xyz-wxyz-xyz',
+      );
+      await tester.tap(find.byKey(const Key('confirm-meeting-link-button')));
+      await tester.pumpAndSettle();
+
+      expect(backend.meetingLinks[1], 'https://meet.google.com/xyz-wxyz-xyz');
+      expect(
+        find.text('Link da reunião da senha 1 substituído.'),
+        findsOneWidget,
+      );
+
+      // O link continua disponível depois de iniciar o atendimento.
+      await tester.tap(find.byKey(const Key('start-service-button')));
+      await tester.pumpAndSettle();
+      expect(
+        inPanel(find.text('https://meet.google.com/xyz-wxyz-xyz')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('voltar no diálogo do link não envia nada', (tester) async {
+      final backend = await openWithBackend(tester, {1: 'IN_SERVICE'});
+
+      await tester.tap(find.byKey(const Key('edit-meeting-link-button')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('meeting-url-field')),
+        'https://meet.google.com/abc-defg-hij',
+      );
+      await tester.tap(find.text('Voltar'));
+      await tester.pumpAndSettle();
+
+      expect(backend.actions, isEmpty);
+      expect(find.byKey(const Key('current-meeting-link')), findsNothing);
+    });
+  });
+}
+
+/// Simula as regras do backend para as operações de atendimento.
+class _FakeOperationsBackend {
+  _FakeOperationsBackend(Map<int, String> statuses)
+      : statuses = Map.of(statuses);
+
+  final Map<int, String> statuses;
+  final actions = <String>[];
+  final meetingLinks = <int, String>{};
+  bool forceCallNextConflict = false;
+
+  Future<http.Response> respond(http.Request request) async {
+    final path = request.url.path;
+    if (request.method == 'GET' && path == '/queues') {
+      return http.Response(jsonEncode([_queueJson()]), 200);
+    }
+    if (request.method == 'GET' && path == '/queues/$_queueId/tickets') {
+      return http.Response(
+        jsonEncode([
+          for (final entry in statuses.entries)
+            _ticketJson(entry.key, entry.value),
+        ]),
+        200,
+      );
+    }
+    if (request.method == 'POST' && path == '/queues/$_queueId/call-next') {
+      actions.add('call-next');
+      final hasActive = statuses.values
+          .any((status) => status == 'CALLED' || status == 'IN_SERVICE');
+      if (hasActive || forceCallNextConflict) {
+        return _conflict(
+          'Já existe um ticket chamado ou em atendimento nesta fila',
+        );
+      }
+      final waiting = (statuses.entries
+              .where((entry) => entry.value == 'WAITING')
+              .map((entry) => entry.key)
+              .toList()
+            ..sort())
+          .firstOrNull;
+      if (waiting == null) {
+        return http.Response('{"ticket":null}', 200);
+      }
+      statuses[waiting] = 'CALLED';
+      return http.Response(
+        jsonEncode({'ticket': _ticketJson(waiting, 'CALLED')}),
+        200,
+      );
+    }
+
+    final match = RegExp(r'^/tickets/ticket-(\d+)/(start|complete|no-show)$')
+        .firstMatch(path);
+    if (request.method == 'POST' && match != null) {
+      final number = int.parse(match.group(1)!);
+      final operation = match.group(2)!;
+      actions.add('$operation:$number');
+      final (expected, next) = switch (operation) {
+        'start' => ('CALLED', 'IN_SERVICE'),
+        'complete' => ('IN_SERVICE', 'COMPLETED'),
+        _ => ('CALLED', 'NO_SHOW'),
+      };
+      if (statuses[number] != expected) {
+        return _conflict(
+          'O ticket não pode realizar esta operação no estado atual',
+        );
+      }
+      statuses[number] = next;
+      return http.Response(jsonEncode(_ticketJson(number, next)), 200);
+    }
+
+    final linkMatch =
+        RegExp(r'^/tickets/ticket-(\d+)/meeting-link$').firstMatch(path);
+    if (request.method == 'PUT' && linkMatch != null) {
+      final number = int.parse(linkMatch.group(1)!);
+      final meetingUrl = (jsonDecode(request.body) as Map)['meetingUrl'];
+      actions.add('meeting-link:$number');
+      if (statuses[number] != 'CALLED' && statuses[number] != 'IN_SERVICE') {
+        return _conflict('O link só pode ser atualizado durante o atendimento');
+      }
+      meetingLinks[number] = meetingUrl as String;
+      return http.Response(
+        jsonEncode({
+          'ticketId': 'ticket-$number',
+          'meetingUrl': meetingUrl,
+          'meetingUrlUpdatedAt': '2026-12-01T10:30:00.000Z',
+          'meetingUrlUpdatedBy': '33333333-3333-4333-8333-333333333333',
+        }),
+        200,
+      );
+    }
+    return http.Response('{}', 404);
+  }
+
+  http.Response _conflict(String message) => http.Response(
+        jsonEncode({
+          'error': {'code': 'OPERATION_CONFLICT', 'message': message},
+        }),
+        409,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
 }

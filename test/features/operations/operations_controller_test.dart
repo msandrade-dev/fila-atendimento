@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fila_atendimento/core/errors/api_exception.dart';
 import 'package:fila_atendimento/features/auth/auth_controller.dart';
 import 'package:fila_atendimento/features/operations/data/operational_ticket_repository.dart';
+import 'package:fila_atendimento/features/operations/models/meeting_link_model.dart';
 import 'package:fila_atendimento/features/operations/models/operational_ticket_model.dart';
 import 'package:fila_atendimento/features/operations/operations_controller.dart';
 import 'package:fila_atendimento/features/queue/data/queue_repository.dart';
@@ -63,13 +64,82 @@ class _FakeOperationalTicketRepository implements OperationalTicketRepository {
 
   Future<List<OperationalTicketModel>> Function(String queueId) result;
   final calls = <String>[];
+  final actionCalls = <String>[];
+  Future<OperationalTicketModel?> Function(String queueId)? callNextResult;
+  Future<OperationalTicketModel> Function(String action, String ticketId)?
+      transitionResult;
+  Future<MeetingLinkModel> Function(String ticketId, String meetingUrl)?
+      meetingLinkResult;
 
   @override
   Future<List<OperationalTicketModel>> findQueueTickets(String queueId) {
     calls.add(queueId);
     return result(queueId);
   }
+
+  @override
+  Future<OperationalTicketModel?> callNext(String queueId) {
+    actionCalls.add('call-next:$queueId');
+    return callNextResult!(queueId);
+  }
+
+  @override
+  Future<OperationalTicketModel> startService(String ticketId) =>
+      _transition('start', ticketId);
+
+  @override
+  Future<OperationalTicketModel> completeService(String ticketId) =>
+      _transition('complete', ticketId);
+
+  @override
+  Future<OperationalTicketModel> registerNoShow(String ticketId) =>
+      _transition('no-show', ticketId);
+
+  @override
+  Future<MeetingLinkModel> updateMeetingLink(
+    String ticketId,
+    String meetingUrl,
+  ) {
+    actionCalls.add('meeting-link:$ticketId');
+    return meetingLinkResult!(ticketId, meetingUrl);
+  }
+
+  Future<OperationalTicketModel> _transition(String action, String ticketId) {
+    actionCalls.add('$action:$ticketId');
+    return transitionResult!(action, ticketId);
+  }
 }
+
+OperationalTicketModel _ticketWithStatus(
+  int number,
+  OperationalTicketStatus status,
+) =>
+    OperationalTicketModel(
+      id: '$number',
+      queueId: _activeQueueId,
+      customerName: 'Cliente $number',
+      ticketNumber: number,
+      serviceDate: '2026-12-01',
+      status: status,
+      createdAt: DateTime.utc(2026, 12, 1, 10),
+      calledAt: status == OperationalTicketStatus.waiting
+          ? null
+          : DateTime.utc(2026, 12, 1, 10, 5),
+      startedAt: status == OperationalTicketStatus.inService ||
+              status == OperationalTicketStatus.completed
+          ? DateTime.utc(2026, 12, 1, 10, 6)
+          : null,
+      completedAt: status == OperationalTicketStatus.completed
+          ? DateTime.utc(2026, 12, 1, 10, 20)
+          : null,
+      noShowAt: status == OperationalTicketStatus.noShow
+          ? DateTime.utc(2026, 12, 1, 10, 10)
+          : null,
+      calledByAttendantId: null,
+      startedByAttendantId: null,
+      completedByAttendantId: null,
+      noShowByAttendantId: null,
+    );
 
 OperationsController _controller({
   required _FakeQueueRepository queues,
@@ -381,5 +451,309 @@ void main() {
     expect(controller.selectedQueue.value?.id, _secondActiveQueueId);
     expect(controller.isLoadingQueues.value, isFalse);
     expect(ticketRepository.calls, [_secondActiveQueueId]);
+  });
+
+  group('ações de atendimento', () {
+    Future<(OperationsController, _FakeOperationalTicketRepository)> loaded(
+      List<OperationalTicketModel> initialTickets,
+    ) async {
+      final ticketRepository = _FakeOperationalTicketRepository(
+        (_) async => initialTickets,
+      );
+      final controller = _controller(
+        queues: _FakeQueueRepository(
+          () async => [
+            _queue(_activeQueueId, QueueStatus.active),
+            _queue(_secondActiveQueueId, QueueStatus.active),
+          ],
+        ),
+        tickets: ticketRepository,
+      );
+      await controller.loadQueues();
+      return (controller, ticketRepository);
+    }
+
+    test('chamar próximo atualiza o ticket e identifica o atendimento atual',
+        () async {
+      final (controller, repository) = await loaded([
+        _ticketWithStatus(1, OperationalTicketStatus.waiting),
+        _ticketWithStatus(2, OperationalTicketStatus.waiting),
+      ]);
+      expect(controller.currentTicket, isNull);
+      expect(controller.waitingCount, 2);
+      repository.callNextResult =
+          (_) async => _ticketWithStatus(1, OperationalTicketStatus.called);
+
+      await controller.callNext();
+
+      expect(repository.actionCalls, ['call-next:$_activeQueueId']);
+      expect(controller.currentTicket?.ticketNumber, 1);
+      expect(controller.currentTicket?.status, OperationalTicketStatus.called);
+      expect(controller.waitingCount, 1);
+      expect(controller.actionMessage.value, 'Senha 1 chamada: Cliente 1.');
+      expect(controller.actionError.value, isNull);
+      expect(controller.pendingAction.value, isNull);
+    });
+
+    test('chamar próximo sem clientes aguardando informa sem alterar a lista',
+        () async {
+      final (controller, repository) = await loaded([]);
+      repository.callNextResult = (_) async => null;
+
+      await controller.callNext();
+
+      expect(controller.tickets.value, isEmpty);
+      expect(
+        controller.actionMessage.value,
+        'Não há clientes aguardando nesta fila.',
+      );
+    });
+
+    test('iniciar, finalizar e registrar ausência usam o ticket correto',
+        () async {
+      final (controller, repository) = await loaded([
+        _ticketWithStatus(1, OperationalTicketStatus.called),
+        _ticketWithStatus(2, OperationalTicketStatus.waiting),
+      ]);
+      repository.transitionResult =
+          (action, ticketId) async => _ticketWithStatus(
+                int.parse(ticketId),
+                switch (action) {
+                  'start' => OperationalTicketStatus.inService,
+                  'complete' => OperationalTicketStatus.completed,
+                  _ => OperationalTicketStatus.noShow,
+                },
+              );
+
+      await controller.startService(controller.currentTicket!);
+      expect(
+          controller.currentTicket?.status, OperationalTicketStatus.inService);
+      expect(
+        controller.actionMessage.value,
+        'Atendimento da senha 1 iniciado.',
+      );
+
+      await controller.completeService(controller.currentTicket!);
+      expect(controller.currentTicket, isNull);
+      expect(
+        controller.tickets.value.first.status,
+        OperationalTicketStatus.completed,
+      );
+      expect(
+        controller.actionMessage.value,
+        'Atendimento da senha 1 finalizado.',
+      );
+
+      await controller.registerNoShow(controller.tickets.value[1]);
+      expect(
+        controller.tickets.value[1].status,
+        OperationalTicketStatus.noShow,
+      );
+      expect(
+        controller.actionMessage.value,
+        'Ausência da senha 2 registrada.',
+      );
+      expect(repository.actionCalls, ['start:1', 'complete:1', 'no-show:2']);
+    });
+
+    test('conflito apresenta a mensagem do backend e recarrega os tickets',
+        () async {
+      final (controller, repository) = await loaded([
+        _ticketWithStatus(1, OperationalTicketStatus.waiting),
+      ]);
+      repository.callNextResult = (_) async => throw const ApiException(
+            kind: ApiErrorKind.conflict,
+            statusCode: 409,
+            code: 'OPERATION_CONFLICT',
+            message: 'Já existe um ticket chamado ou em atendimento nesta fila',
+          );
+      repository.result = (_) async => [
+            _ticketWithStatus(1, OperationalTicketStatus.waiting),
+            _ticketWithStatus(2, OperationalTicketStatus.called),
+          ];
+
+      await controller.callNext();
+
+      expect(
+        controller.actionError.value,
+        'Já existe um ticket chamado ou em atendimento nesta fila',
+      );
+      expect(controller.actionMessage.value, isNull);
+      expect(repository.calls, [_activeQueueId, _activeQueueId]);
+      expect(controller.currentTicket?.ticketNumber, 2);
+    });
+
+    test('falha de conexão usa mensagem segura sem recarregar', () async {
+      final (controller, repository) = await loaded([
+        _ticketWithStatus(1, OperationalTicketStatus.called),
+      ]);
+      repository.transitionResult = (_, __) async => throw const ApiException(
+            kind: ApiErrorKind.connection,
+            message: 'detalhe técnico',
+          );
+
+      await controller.startService(controller.currentTicket!);
+
+      expect(
+        controller.actionError.value,
+        'Não foi possível conectar à API. Verifique a conexão e tente novamente.',
+      );
+      expect(repository.calls, [_activeQueueId]);
+      expect(controller.currentTicket?.status, OperationalTicketStatus.called);
+    });
+
+    test('sessão rejeitada não apresenta erro de ação', () async {
+      final (controller, repository) = await loaded([
+        _ticketWithStatus(1, OperationalTicketStatus.waiting),
+      ]);
+      repository.callNextResult = (_) async => throw const ApiException(
+            kind: ApiErrorKind.authentication,
+            statusCode: 401,
+            message: 'Sessão inválida',
+          );
+
+      await controller.callNext();
+
+      expect(controller.actionError.value, isNull);
+      expect(controller.pendingAction.value, isNull);
+    });
+
+    test('ignora nova ação enquanto outra está em andamento', () async {
+      final (controller, repository) = await loaded([
+        _ticketWithStatus(1, OperationalTicketStatus.waiting),
+      ]);
+      final response = Completer<OperationalTicketModel?>();
+      repository.callNextResult = (_) => response.future;
+
+      final first = controller.callNext();
+      expect(controller.pendingAction.value, OperationalAction.callNext);
+      await controller.callNext();
+      expect(repository.actionCalls, hasLength(1));
+
+      response.complete(_ticketWithStatus(1, OperationalTicketStatus.called));
+      await first;
+      expect(controller.pendingAction.value, isNull);
+    });
+
+    test('trocar de fila descarta o resultado da ação anterior', () async {
+      final (controller, repository) = await loaded([
+        _ticketWithStatus(1, OperationalTicketStatus.waiting),
+      ]);
+      final response = Completer<OperationalTicketModel?>();
+      repository.callNextResult = (_) => response.future;
+
+      final action = controller.callNext();
+      await controller.selectQueue(
+        _queue(_secondActiveQueueId, QueueStatus.active),
+      );
+      response.complete(_ticketWithStatus(1, OperationalTicketStatus.called));
+      await action;
+
+      expect(controller.selectedQueue.value?.id, _secondActiveQueueId);
+      expect(controller.actionMessage.value, isNull);
+      expect(controller.pendingAction.value, isNull);
+      expect(controller.currentTicket, isNull);
+    });
+
+    test('salva o link da reunião e diferencia cadastro de substituição',
+        () async {
+      final (controller, repository) = await loaded([
+        _ticketWithStatus(1, OperationalTicketStatus.inService),
+      ]);
+      repository.meetingLinkResult =
+          (ticketId, meetingUrl) async => MeetingLinkModel(
+                ticketId: ticketId,
+                meetingUrl: meetingUrl,
+                updatedAt: DateTime.utc(2026, 12, 1, 10, 30),
+              );
+      final ticket = controller.currentTicket!;
+      expect(controller.meetingUrlFor(ticket), isNull);
+
+      await controller.saveMeetingLink(
+        ticket,
+        'https://meet.google.com/abc-defg-hij',
+      );
+
+      expect(
+        controller.meetingUrlFor(ticket),
+        'https://meet.google.com/abc-defg-hij',
+      );
+      expect(
+        controller.actionMessage.value,
+        'Link da reunião da senha 1 cadastrado.',
+      );
+
+      await controller.saveMeetingLink(
+        ticket,
+        'https://meet.google.com/xyz-wxyz-xyz',
+      );
+
+      expect(
+        controller.meetingUrlFor(ticket),
+        'https://meet.google.com/xyz-wxyz-xyz',
+      );
+      expect(
+        controller.actionMessage.value,
+        'Link da reunião da senha 1 substituído.',
+      );
+      expect(repository.actionCalls, ['meeting-link:1', 'meeting-link:1']);
+      expect(controller.pendingAction.value, isNull);
+
+      controller.clearSessionData();
+      expect(controller.savedMeetingLinks.value, isEmpty);
+    });
+
+    test('link recusado pelo backend apresenta a mensagem e recarrega',
+        () async {
+      final (controller, repository) = await loaded([
+        _ticketWithStatus(1, OperationalTicketStatus.called),
+      ]);
+      repository.meetingLinkResult = (_, __) async => throw const ApiException(
+            kind: ApiErrorKind.conflict,
+            statusCode: 409,
+            code: 'OPERATION_CONFLICT',
+            message: 'O link só pode ser atualizado durante o atendimento',
+          );
+
+      await controller.saveMeetingLink(
+        controller.currentTicket!,
+        'https://meet.google.com/abc-defg-hij',
+      );
+
+      expect(
+        controller.actionError.value,
+        'O link só pode ser atualizado durante o atendimento',
+      );
+      expect(controller.savedMeetingLinks.value, isEmpty);
+      expect(repository.calls, [_activeQueueId, _activeQueueId]);
+    });
+
+    test('usa o link enviado pela API quando não há link salvo na sessão',
+        () async {
+      final ticket = OperationalTicketModel.fromJson({
+        'id': '1',
+        'queueId': _activeQueueId,
+        'customerName': 'Cliente 1',
+        'ticketNumber': 1,
+        'serviceDate': '2026-12-01',
+        'status': 'CALLED',
+        'createdAt': '2026-12-01T10:00:00.000Z',
+        'calledAt': '2026-12-01T10:05:00.000Z',
+        'startedAt': null,
+        'completedAt': null,
+        'noShowAt': null,
+        'calledByAttendantId': null,
+        'startedByAttendantId': null,
+        'completedByAttendantId': null,
+        'noShowByAttendantId': null,
+        'meetingUrl': 'https://meet.google.com/abc-defg-hij',
+      });
+      final (controller, _) = await loaded([ticket]);
+
+      expect(
+        controller.meetingUrlFor(controller.currentTicket!),
+        'https://meet.google.com/abc-defg-hij',
+      );
+    });
   });
 }

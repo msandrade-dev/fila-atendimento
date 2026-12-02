@@ -1,4 +1,5 @@
 import 'package:fila_atendimento/core/serialization/iso8601_timestamp.dart';
+import 'package:fila_atendimento/features/operations/models/meeting_link_model.dart';
 
 enum OperationalTicketStatus {
   waiting,
@@ -26,6 +27,7 @@ class OperationalTicketModel {
     required this.startedByAttendantId,
     required this.completedByAttendantId,
     required this.noShowByAttendantId,
+    this.meetingUrl,
   });
 
   final String id;
@@ -43,6 +45,10 @@ class OperationalTicketModel {
   final String? startedByAttendantId;
   final String? completedByAttendantId;
   final String? noShowByAttendantId;
+
+  /// Link de reunião do ticket. A consulta operacional atual do backend não
+  /// envia este campo; quando ausente, o valor é `null`.
+  final String? meetingUrl;
 
   factory OperationalTicketModel.fromJson(Map<String, dynamic> json) {
     return OperationalTicketModel(
@@ -70,6 +76,7 @@ class OperationalTicketModel {
       startedByAttendantId: _optionalString(json, 'startedByAttendantId'),
       completedByAttendantId: _optionalString(json, 'completedByAttendantId'),
       noShowByAttendantId: _optionalString(json, 'noShowByAttendantId'),
+      meetingUrl: _optionalMeetingUrl(json),
     );
   }
 }
@@ -133,4 +140,17 @@ String? _optionalString(Map<String, dynamic> json, String key) {
     return value as String?;
   }
   throw FormatException('$key do ticket operacional deve ser texto ou null.');
+}
+
+String? _optionalMeetingUrl(Map<String, dynamic> json) {
+  final value = json['meetingUrl'];
+  if (value == null) {
+    return null;
+  }
+  if (value is! String || !isGoogleMeetUrl(value)) {
+    throw const FormatException(
+      'meetingUrl do ticket operacional é inválido.',
+    );
+  }
+  return value;
 }
