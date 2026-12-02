@@ -6,23 +6,25 @@ class QueueRepository {
 
   final ApiClient _apiClient;
 
-  Future<List<QueueModel>> findActiveQueues() async {
+  Future<List<QueueModel>> findQueues() async {
     final response = await _apiClient.get('queues');
     if (response is! List<dynamic>) {
       throw const FormatException('A lista de filas retornada é inválida.');
     }
 
-    return response
-        .map((item) {
-          if (item is! Map<String, dynamic>) {
-            throw const FormatException(
-                'Uma fila retornada possui formato inválido.');
-          }
-          return QueueModel.fromJson(item);
-        })
+    return response.map((item) {
+      if (item is! Map<String, dynamic>) {
+        throw const FormatException(
+            'Uma fila retornada possui formato inválido.');
+      }
+      return QueueModel.fromJson(item);
+    }).toList(growable: false);
+  }
+
+  Future<List<QueueModel>> findActiveQueues() async {
+    final queues = await findQueues();
+    return queues
         .where((queue) => queue.status == QueueStatus.active)
-        .toList(
-          growable: false,
-        );
+        .toList(growable: false);
   }
 }

@@ -12,6 +12,18 @@ void main() {
       expect(queue.name, 'Recepção');
       expect(queue.status, QueueStatus.active);
       expect(queue.description, 'Atendimento geral');
+      expect(queue.createdAt, DateTime.utc(2026, 12, 1, 10));
+      expect(queue.updatedAt, DateTime.utc(2026, 12, 1, 10));
+    });
+
+    test('aceita descrição nula e fila inativa', () {
+      final queue = QueueModel.fromJson({
+        ...queueJson(status: 'INACTIVE'),
+        'description': null,
+      });
+
+      expect(queue.description, isNull);
+      expect(queue.status, QueueStatus.inactive);
     });
 
     test('rejeita status ou campos obrigatórios inválidos', () {
@@ -21,6 +33,10 @@ void main() {
       );
       expect(
         () => QueueModel.fromJson({...queueJson()..remove('id')}),
+        throwsFormatException,
+      );
+      expect(
+        () => QueueModel.fromJson({...queueJson(), 'createdAt': 'amanhã'}),
         throwsFormatException,
       );
     });

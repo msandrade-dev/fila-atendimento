@@ -1,3 +1,5 @@
+import 'package:fila_atendimento/core/serialization/iso8601_timestamp.dart';
+
 enum QueueStatus {
   active,
   inactive,
@@ -17,8 +19,8 @@ class QueueModel {
   final String name;
   final String? description;
   final QueueStatus status;
-  final String createdAt;
-  final String updatedAt;
+  final DateTime createdAt;
+  final DateTime updatedAt;
 
   factory QueueModel.fromJson(Map<String, dynamic> json) {
     final description = json['description'];
@@ -36,8 +38,8 @@ class QueueModel {
         'INACTIVE' => QueueStatus.inactive,
         _ => throw const FormatException('status da fila inválido.'),
       },
-      createdAt: _requiredString(json, 'createdAt'),
-      updatedAt: _requiredString(json, 'updatedAt'),
+      createdAt: parseIso8601Timestamp(json['createdAt'], 'createdAt da fila'),
+      updatedAt: parseIso8601Timestamp(json['updatedAt'], 'updatedAt da fila'),
     );
   }
 }
