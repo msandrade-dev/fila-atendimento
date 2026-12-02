@@ -1,3 +1,6 @@
+import 'package:fila_atendimento/features/admin/admin_page.dart';
+import 'package:fila_atendimento/features/admin/attendant_management_controller.dart';
+import 'package:fila_atendimento/features/admin/queue_management_controller.dart';
 import 'package:fila_atendimento/features/auth/auth_controller.dart';
 import 'package:fila_atendimento/features/auth/models/attendant_model.dart';
 import 'package:fila_atendimento/features/operations/operations_controller.dart';
@@ -9,11 +12,15 @@ class AttendantAccessPage extends StatefulWidget {
   const AttendantAccessPage({
     required this.controller,
     this.operationsController,
+    this.attendantManagementController,
+    this.queueManagementController,
     super.key,
   });
 
   final AuthController controller;
   final OperationsController? operationsController;
+  final AttendantManagementController? attendantManagementController;
+  final QueueManagementController? queueManagementController;
 
   @override
   State<AttendantAccessPage> createState() => _AttendantAccessPageState();
@@ -355,6 +362,28 @@ class _AttendantAccessPageState extends State<AttendantAccessPage> {
                 : null,
             icon: const Icon(Icons.view_list_outlined),
             label: const Text('Consultar filas e tickets'),
+          ),
+        ],
+        if (attendant.role == AttendantRole.admin &&
+            widget.attendantManagementController != null) ...[
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            key: const Key('open-admin-area-button'),
+            onPressed: widget.controller.state.value is AuthAuthenticated
+                ? () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (context) => AdminPage(
+                          authController: widget.controller,
+                          attendantManagementController:
+                              widget.attendantManagementController!,
+                          queueManagementController:
+                              widget.queueManagementController,
+                        ),
+                      ),
+                    )
+                : null,
+            icon: const Icon(Icons.admin_panel_settings_outlined),
+            label: const Text('Área do administrador'),
           ),
         ],
         const SizedBox(height: 20),

@@ -1,4 +1,5 @@
 import 'package:fila_atendimento/features/auth/auth_controller.dart';
+import 'package:fila_atendimento/features/operations/models/meeting_link_model.dart';
 import 'package:fila_atendimento/features/operations/models/operational_ticket_model.dart';
 import 'package:fila_atendimento/features/operations/operations_controller.dart';
 import 'package:fila_atendimento/features/queue/models/queue_model.dart';
@@ -153,6 +154,28 @@ class _OperationsPageState extends State<OperationsPage> {
               ),
             )
           else ...[
+            if (!(widget.controller.isLoadingTickets.value && tickets.isEmpty))
+              _ServicePanel(
+                controller: widget.controller,
+                onCompleteService: _confirmCompleteService,
+                onRegisterNoShow: _confirmNoShow,
+                onEditMeetingLink: _editMeetingLink,
+              ),
+            if (widget.controller.actionMessage.value != null) ...[
+              const SizedBox(height: 12),
+              _ActionMessage(
+                message: widget.controller.actionMessage.value!,
+                isSuccess: true,
+                key: const Key('operations-action-message'),
+              ),
+            ],
+            if (widget.controller.actionError.value != null) ...[
+              const SizedBox(height: 12),
+              _ActionMessage(
+                message: widget.controller.actionError.value!,
+                key: const Key('operations-action-error'),
+              ),
+            ],
             if (widget.controller.isLoadingTickets.value && tickets.isEmpty)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 28),
@@ -196,6 +219,72 @@ class _OperationsPageState extends State<OperationsPage> {
         ],
       ],
     );
+  }
+
+  Future<void> _confirmCompleteService(OperationalTicketModel ticket) async {
+    final confirmed = await _confirmIrreversibleAction(
+      title: 'Finalizar atendimento?',
+      message:
+          'A senha ${ticket.ticketNumber} (${ticket.customerName}) será marcada como concluída. Esta ação não pode ser desfeita.',
+      confirmLabel: 'Finalizar',
+      confirmKey: const Key('confirm-complete-service-button'),
+    );
+    if (confirmed) {
+      await widget.controller.completeService(ticket);
+    }
+  }
+
+  Future<void> _confirmNoShow(OperationalTicketModel ticket) async {
+    final confirmed = await _confirmIrreversibleAction(
+      title: 'Registrar ausência?',
+      message:
+          'A senha ${ticket.ticketNumber} (${ticket.customerName}) será marcada como "Não compareceu". Esta ação não pode ser desfeita.',
+      confirmLabel: 'Registrar ausência',
+      confirmKey: const Key('confirm-no-show-button'),
+    );
+    if (confirmed) {
+      await widget.controller.registerNoShow(ticket);
+    }
+  }
+
+  Future<void> _editMeetingLink(OperationalTicketModel ticket) async {
+    final meetingUrl = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => _MeetingLinkDialog(
+        ticket: ticket,
+        initialUrl: widget.controller.meetingUrlFor(ticket),
+      ),
+    );
+    if (meetingUrl != null) {
+      await widget.controller.saveMeetingLink(ticket, meetingUrl);
+    }
+  }
+
+  Future<bool> _confirmIrreversibleAction({
+    required String title,
+    required String message,
+    required String confirmLabel,
+    required Key confirmKey,
+  }) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Voltar'),
+          ),
+          FilledButton(
+            key: confirmKey,
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(confirmLabel),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
   }
 
   void _scheduleReturnToAccess() {
@@ -280,6 +369,318 @@ class _QueueStatusLabel extends StatelessWidget {
           isActive ? scheme.secondaryContainer : scheme.surfaceContainerHighest,
       side: BorderSide.none,
       visualDensity: VisualDensity.compact,
+    );
+  }
+}
+
+class _ServicePanel extends StatelessWidget {
+  const _ServicePanel({
+    required this.controller,
+    required this.onCompleteService,
+    required this.onRegisterNoShow,
+    required this.onEditMeetingLink,
+  });
+
+  final OperationsController controller;
+  final ValueChanged<OperationalTicketModel> onCompleteService;
+  final ValueChanged<OperationalTicketModel> onRegisterNoShow;
+  final ValueChanged<OperationalTicketModel> onEditMeetingLink;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final current = controller.currentTicket;
+    final pending = controller.pendingAction.value;
+    final isBusy = pending != null;
+    final secondaryText = TextStyle(color: colors.onSurfaceVariant);
+
+    return Card(
+      key: const Key('service-panel'),
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.support_agent, color: colors.secondary),
+                const SizedBox(width: 8),
+                Text('Atendimento atual', style: theme.textTheme.titleMedium),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (current == null) ...[
+              const Text('Nenhum cliente chamado no momento.'),
+              const SizedBox(height: 4),
+              Text(
+                _waitingLabel(controller.waitingCount),
+                key: const Key('waiting-count'),
+                style: secondaryText,
+              ),
+              const SizedBox(height: 16),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.icon(
+                  key: const Key('call-next-button'),
+                  onPressed: isBusy ? null : controller.callNext,
+                  icon: _actionIcon(
+                    isLoading: pending == OperationalAction.callNext,
+                    icon: Icons.campaign_outlined,
+                  ),
+                  label: const Text('Chamar próximo'),
+                ),
+              ),
+            ] else ...[
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Senha ${current.ticketNumber}',
+                          key: const Key('current-ticket-number'),
+                          style: theme.textTheme.headlineMedium,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          current.customerName,
+                          style: theme.textTheme.titleMedium,
+                        ),
+                      ],
+                    ),
+                  ),
+                  _TicketStatusLabel(
+                    status: current.status,
+                    foreground: colors.onSurface,
+                  ),
+                ],
+              ),
+              if (_eventDescription(current) case final description?) ...[
+                const SizedBox(height: 8),
+                Text(description, style: secondaryText),
+              ],
+              if (controller.meetingUrlFor(current) case final meetingUrl?)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: ListTile(
+                    key: const Key('current-meeting-link'),
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.video_call_outlined),
+                    title: const Text('Reunião online'),
+                    subtitle: Text(
+                      meetingUrl,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                children: [
+                  if (current.status == OperationalTicketStatus.called) ...[
+                    FilledButton.icon(
+                      key: const Key('start-service-button'),
+                      onPressed: isBusy
+                          ? null
+                          : () => controller.startService(current),
+                      icon: _actionIcon(
+                        isLoading: pending == OperationalAction.start,
+                        icon: Icons.play_arrow,
+                      ),
+                      label: const Text('Iniciar atendimento'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('register-no-show-button'),
+                      onPressed:
+                          isBusy ? null : () => onRegisterNoShow(current),
+                      icon: _actionIcon(
+                        isLoading: pending == OperationalAction.noShow,
+                        icon: Icons.person_off_outlined,
+                      ),
+                      label: const Text('Registrar ausência'),
+                    ),
+                  ],
+                  if (current.status == OperationalTicketStatus.inService)
+                    FilledButton.icon(
+                      key: const Key('complete-service-button'),
+                      onPressed:
+                          isBusy ? null : () => onCompleteService(current),
+                      icon: _actionIcon(
+                        isLoading: pending == OperationalAction.complete,
+                        icon: Icons.task_alt,
+                      ),
+                      label: const Text('Finalizar atendimento'),
+                    ),
+                  OutlinedButton.icon(
+                    key: const Key('edit-meeting-link-button'),
+                    onPressed: isBusy ? null : () => onEditMeetingLink(current),
+                    icon: _actionIcon(
+                      isLoading: pending == OperationalAction.meetingLink,
+                      icon: controller.meetingUrlFor(current) == null
+                          ? Icons.add_link
+                          : Icons.edit_outlined,
+                    ),
+                    label: Text(
+                      controller.meetingUrlFor(current) == null
+                          ? 'Cadastrar link'
+                          : 'Substituir link',
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _actionIcon({required bool isLoading, required IconData icon}) {
+    if (!isLoading) {
+      return Icon(icon);
+    }
+    return const SizedBox(
+      width: 18,
+      height: 18,
+      child: CircularProgressIndicator(strokeWidth: 2),
+    );
+  }
+
+  String? _eventDescription(OperationalTicketModel ticket) {
+    return switch (ticket.status) {
+      OperationalTicketStatus.called when ticket.calledAt != null =>
+        'Chamado às ${_formatTime(ticket.calledAt!)}',
+      OperationalTicketStatus.inService when ticket.startedAt != null =>
+        'Em atendimento desde ${_formatTime(ticket.startedAt!)}',
+      _ => null,
+    };
+  }
+
+  String _waitingLabel(int count) {
+    return switch (count) {
+      0 => 'Nenhum cliente aguardando.',
+      1 => '1 cliente aguardando.',
+      _ => '$count clientes aguardando.',
+    };
+  }
+}
+
+class _MeetingLinkDialog extends StatefulWidget {
+  const _MeetingLinkDialog({required this.ticket, this.initialUrl});
+
+  final OperationalTicketModel ticket;
+  final String? initialUrl;
+
+  @override
+  State<_MeetingLinkDialog> createState() => _MeetingLinkDialogState();
+}
+
+class _MeetingLinkDialogState extends State<_MeetingLinkDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final _urlController = TextEditingController(text: widget.initialUrl);
+
+  @override
+  void dispose() {
+    _urlController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ticket = widget.ticket;
+    return AlertDialog(
+      title: const Text('Link da reunião'),
+      content: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Senha ${ticket.ticketNumber} · ${ticket.customerName}'),
+            const SizedBox(height: 8),
+            Text(
+              'Crie a reunião no Google Meet e cole o link aqui.',
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              key: const Key('meeting-url-field'),
+              controller: _urlController,
+              autofocus: true,
+              keyboardType: TextInputType.url,
+              autocorrect: false,
+              decoration: const InputDecoration(
+                labelText: 'Link do Google Meet',
+                hintText: 'https://meet.google.com/abc-defg-hij',
+                border: OutlineInputBorder(),
+              ),
+              validator: _validate,
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Voltar'),
+        ),
+        FilledButton(
+          key: const Key('confirm-meeting-link-button'),
+          onPressed: () {
+            if (_formKey.currentState?.validate() ?? false) {
+              Navigator.of(context).pop(_urlController.text.trim());
+            }
+          },
+          child: const Text('Salvar link'),
+        ),
+      ],
+    );
+  }
+
+  String? _validate(String? value) {
+    final trimmed = value?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      return 'Informe o link da reunião.';
+    }
+    final uri = Uri.tryParse(trimmed);
+    final hasMeetingCode =
+        uri?.pathSegments.any((segment) => segment.isNotEmpty) ?? false;
+    if (!isGoogleMeetUrl(trimmed) || !hasMeetingCode) {
+      return 'Use um link do Google Meet, como https://meet.google.com/abc-defg-hij.';
+    }
+    return null;
+  }
+}
+
+class _ActionMessage extends StatelessWidget {
+  const _ActionMessage({
+    required this.message,
+    this.isSuccess = false,
+    super.key,
+  });
+
+  final String message;
+  final bool isSuccess;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: EdgeInsets.zero,
+      color: isSuccess
+          ? Theme.of(context).colorScheme.secondaryContainer
+          : Theme.of(context).colorScheme.errorContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Text(message),
+      ),
     );
   }
 }

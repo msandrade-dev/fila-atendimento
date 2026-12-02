@@ -6,7 +6,7 @@ O objetivo é oferecer uma solução simples para clientes entrarem em uma fila 
 
 ## Status do projeto
 
-**Em desenvolvimento — integração do fluxo do cliente e da consulta operacional com a API REST.**
+**Em desenvolvimento — integração do fluxo do cliente e da operação dos atendentes com a API REST.**
 
 O cliente pode consultar filas ativas, entrar em uma fila sem criar conta,
 acompanhar a senha e a posição retornadas pelo backend, atualizar manualmente o
@@ -14,15 +14,40 @@ ticket e cancelar uma senha ainda aguardando. O estado reativo é gerenciado com
 Flutter Signals.
 
 Atendentes autenticados podem consultar filas ativas e inativas, selecionar uma
-fila ativa e visualizar os tickets do dia, com atualização manual. A interface
-operacional ainda é somente de leitura; as ações de atendimento permanecem fora
-do aplicativo Flutter nesta etapa.
+fila ativa e visualizar os tickets do dia, com atualização manual. No cartão
+"Atendimento atual", o atendente chama o próximo cliente, inicia e finaliza o
+atendimento ou registra a ausência do cliente chamado. Finalização e ausência
+exigem confirmação. Conflitos retornados pelo backend, como outro ticket já
+chamado na fila, são exibidos e a lista de tickets é recarregada.
+
+Com um cliente chamado ou em atendimento, o atendente cadastra ou substitui o
+link do Google Meet pelo botão "Cadastrar link". O aplicativo valida o formato
+antes de enviar, com a mesma regra do backend. Como a consulta operacional
+(`GET /queues/:queueId/tickets`) ainda não devolve o link cadastrado, o
+aplicativo exibe o link salvo durante a sessão; após um novo login, o link
+continua salvo no backend e disponível ao cliente, mas não aparece para o
+atendente até ser cadastrado novamente.
+
+Administradores têm acesso à "Área do administrador", exibida somente para o
+papel `ADMIN`. Nela, a tela "Atendentes" lista a equipe e permite cadastrar
+atendentes (sempre com o papel `ATTENDANT`), editar nome e e-mail e ativar ou
+desativar funcionários. A desativação exige confirmação, e a própria conta não
+pode ser desativada pelo aplicativo. A tela "Filas" lista filas ativas e
+inativas e permite criar, editar nome e descrição, ativar ou desativar (com
+confirmação) e excluir filas; o backend recusa a exclusão de filas que já
+possuem tickets, e o aplicativo orienta a desativá-las.
+
+> **Pendência de segurança:** as rotas `POST`, `PATCH` e `DELETE /queues` ainda
+> não exigem autenticação no backend. A tela de filas só aparece para `ADMIN`,
+> mas a API aceita essas operações de qualquer cliente. O aplicativo já envia a
+> sessão do administrador nessas chamadas, então proteger as rotas no backend
+> (exigindo `ADMIN`) não exige mudanças no Flutter.
 
 O token privado do ticket é guardado com `flutter_secure_storage`, enviado
 somente no cabeçalho Bearer e removido após cancelamento confirmado ou rejeição
 da credencial pela API. Na inicialização, o aplicativo tenta restaurar o ticket
-salvo. Quando o atendente disponibiliza manualmente um link de reunião, o cliente
-pode abri-lo pelo aplicativo; a criação da reunião não é integrada ao Flutter.
+salvo. Quando o atendente cadastra o link de reunião, o cliente pode abri-lo
+pelo aplicativo; a criação da reunião no Google Meet continua manual.
 
 ## Objetivos do MVP
 
@@ -607,8 +632,10 @@ flutter test test/widget_test.dart --plain-name "exibe a tela inicial do aplicat
 
 Os testes cobrem modelos e conversão JSON, filtragem de filas ativas,
 requisições autenticadas, erros HTTP, persistência abstraída da credencial,
-restauração do ticket, cancelamento e os fluxos de entrada, consulta e abertura
-do link na interface. Os testes usam clientes HTTP simulados e não exigem um
+restauração do ticket, cancelamento, os fluxos de entrada, consulta e abertura
+do link na interface, as ações de atendimento (chamar, iniciar, finalizar e
+registrar ausência), o cadastro do link da reunião pelo atendente e a gestão de
+atendentes e de filas pelo administrador. Os testes usam clientes HTTP simulados e não exigem um
 backend real ou tokens reais.
 
 Toda nova funcionalidade deverá possuir testes adequados ao comportamento implementado.

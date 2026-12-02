@@ -2,6 +2,10 @@ import 'dart:async';
 
 import 'package:fila_atendimento/core/config/api_config.dart';
 import 'package:fila_atendimento/core/network/api_client.dart';
+import 'package:fila_atendimento/features/admin/attendant_management_controller.dart';
+import 'package:fila_atendimento/features/admin/data/attendant_management_repository.dart';
+import 'package:fila_atendimento/features/admin/data/queue_management_repository.dart';
+import 'package:fila_atendimento/features/admin/queue_management_controller.dart';
 import 'package:fila_atendimento/features/auth/auth_controller.dart';
 import 'package:fila_atendimento/features/auth/data/attendant_token_storage.dart';
 import 'package:fila_atendimento/features/auth/data/auth_repository.dart';
@@ -26,12 +30,16 @@ class FilaAtendimentoApp extends StatefulWidget {
     this.controller,
     this.authController,
     this.operationsController,
+    this.attendantManagementController,
+    this.queueManagementController,
     this.meetingLinkLauncher,
   });
 
   final QueueController? controller;
   final AuthController? authController;
   final OperationsController? operationsController;
+  final AttendantManagementController? attendantManagementController;
+  final QueueManagementController? queueManagementController;
   final MeetingLinkLauncher? meetingLinkLauncher;
 
   @override
@@ -42,6 +50,8 @@ class _FilaAtendimentoAppState extends State<FilaAtendimentoApp> {
   late final QueueController _controller;
   late final AuthController _authController;
   late final OperationsController _operationsController;
+  late final AttendantManagementController _attendantManagementController;
+  late final QueueManagementController _queueManagementController;
   late final MeetingLinkLauncher _meetingLinkLauncher;
   ApiClient? _ownedApiClient;
 
@@ -53,9 +63,14 @@ class _FilaAtendimentoAppState extends State<FilaAtendimentoApp> {
     final suppliedController = widget.controller;
     final suppliedAuthController = widget.authController;
     final suppliedOperationsController = widget.operationsController;
+    final suppliedAttendantManagementController =
+        widget.attendantManagementController;
+    final suppliedQueueManagementController = widget.queueManagementController;
     final needsApiClient = suppliedController == null ||
         suppliedAuthController == null ||
-        suppliedOperationsController == null;
+        suppliedOperationsController == null ||
+        suppliedAttendantManagementController == null ||
+        suppliedQueueManagementController == null;
     final apiClient = needsApiClient ? ApiClient(config: ApiConfig()) : null;
     _ownedApiClient = apiClient;
     final queueRepository =
@@ -75,6 +90,21 @@ class _FilaAtendimentoAppState extends State<FilaAtendimentoApp> {
         OperationsController(
           queueRepository: queueRepository!,
           ticketRepository: OperationalTicketRepository(
+            apiClient: apiClient!,
+            authController: _authController,
+          ),
+        );
+    _attendantManagementController = suppliedAttendantManagementController ??
+        AttendantManagementController(
+          repository: AttendantManagementRepository(
+            apiClient: apiClient!,
+            authController: _authController,
+          ),
+        );
+    _queueManagementController = suppliedQueueManagementController ??
+        QueueManagementController(
+          queueRepository: queueRepository!,
+          managementRepository: QueueManagementRepository(
             apiClient: apiClient!,
             authController: _authController,
           ),
@@ -121,6 +151,8 @@ class _FilaAtendimentoAppState extends State<FilaAtendimentoApp> {
         controller: _controller,
         authController: _authController,
         operationsController: _operationsController,
+        attendantManagementController: _attendantManagementController,
+        queueManagementController: _queueManagementController,
         meetingLinkLauncher: _meetingLinkLauncher,
       ),
     );
