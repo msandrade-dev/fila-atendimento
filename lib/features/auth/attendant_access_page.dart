@@ -326,10 +326,10 @@ class _AttendantAccessPageState extends State<AttendantAccessPage> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
+        const Text(
           'Sessão autenticada',
-          key: const Key('attendant-access-authenticated'),
-          style: const TextStyle(fontWeight: FontWeight.w600),
+          key: Key('attendant-access-authenticated'),
+          style: TextStyle(fontWeight: FontWeight.w600),
           textAlign: TextAlign.center,
         ),
         const SizedBox(height: 20),
