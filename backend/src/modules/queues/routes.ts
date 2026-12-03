@@ -1,5 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { AuthenticationError } from '../auth/errors.js';
+import {
+  createAuthenticationPreHandler,
+  requireAdmin,
+} from '../auth/prehandlers.js';
+import type { AuthService } from '../auth/service.js';
 import { QueueService } from './service.js';
 import { queueStatuses } from './types.js';
 
@@ -23,11 +29,27 @@ const updateQueueSchema = z
     message: 'O corpo da atualização não pode ser vazio',
   });
 
+/**
+ * Consultas de filas são públicas, porque o cliente escolhe a fila sem login.
+ * Criar, editar e excluir exigem sessão de ADMIN. Sem `authService`, as rotas
+ * de escrita recusam todas as requisições em vez de ficarem abertas.
+ */
 export function registerQueueRoutes(
   app: FastifyInstance,
   service: QueueService,
+  authService?: AuthService,
 ): void {
-  app.post('/queues', async (request, reply) => {
+  const adminOnly = {
+    preHandler: authService
+      ? [createAuthenticationPreHandler(authService), requireAdmin]
+      : [
+          async () => {
+            throw new AuthenticationError();
+          },
+        ],
+  };
+
+  app.post('/queues', adminOnly, async (request, reply) => {
     const input = createQueueSchema.parse(request.body);
     const queue = await service.create(input);
     return reply.code(201).send(queue);
@@ -40,13 +62,13 @@ export function registerQueueRoutes(
     return service.findById(id);
   });
 
-  app.patch('/queues/:id', async (request) => {
+  app.patch('/queues/:id', adminOnly, async (request) => {
     const { id } = queueIdSchema.parse(request.params);
     const input = updateQueueSchema.parse(request.body);
     return service.update(id, input);
   });
 
-  app.delete('/queues/:id', async (request, reply) => {
+  app.delete('/queues/:id', adminOnly, async (request, reply) => {
     const { id } = queueIdSchema.parse(request.params);
     await service.delete(id);
     return reply.code(204).send();
