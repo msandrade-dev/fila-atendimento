@@ -374,8 +374,24 @@ test(
         headers: attendantHeaders,
       });
       assert.equal(operationalListAfterLink.statusCode, 200);
+      const linkedTicket = operationalListAfterLink
+        .json<
+          Array<{
+            id: string;
+            meetingUrl: string | null;
+            meetingUrlUpdatedAt: string | null;
+          }>
+        >()
+        .find((ticket) => ticket.id === publicTicketIds[0]);
       assert.equal(
-        JSON.stringify(operationalListAfterLink.json()).includes('meetingUrl'),
+        linkedTicket?.meetingUrl,
+        'https://meet.google.com/new-room?authuser=1',
+      );
+      assert.equal(typeof linkedTicket?.meetingUrlUpdatedAt, 'string');
+      assert.equal(
+        JSON.stringify(operationalListAfterLink.json()).includes(
+          'meetingUrlUpdatedBy',
+        ),
         false,
       );
 
@@ -394,6 +410,16 @@ test(
       assert.equal(completedMeetingTicket.statusCode, 200);
       assert.equal(completedMeetingTicket.json().meetingUrl, null);
       assert.equal(completedMeetingTicket.json().meetingUrlUpdatedAt, null);
+      assert.equal(complete.json().meetingUrl, null);
+      const operationalListAfterComplete = await testApp.inject({
+        method: 'GET',
+        url: `/queues/${queue.id}/tickets`,
+        headers: attendantHeaders,
+      });
+      const completedListTicket = operationalListAfterComplete
+        .json<Array<{ id: string; meetingUrl: string | null }>>()
+        .find((ticket) => ticket.id === publicTicketIds[0]);
+      assert.equal(completedListTicket?.meetingUrl, null);
       const completedLinkUpdate = await testApp.inject({
         method: 'PUT',
         url: `/tickets/${publicTicketIds[0]}/meeting-link`,
