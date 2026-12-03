@@ -10,7 +10,9 @@ O objetivo é oferecer uma solução simples para clientes entrarem em uma fila 
 
 O cliente pode consultar filas ativas, entrar em uma fila sem criar conta,
 acompanhar a senha e a posição retornadas pelo backend e cancelar uma senha
-ainda aguardando. O estado reativo é gerenciado com Flutter Signals.
+ainda aguardando. Quando o atendimento termina (concluído ou ausência), o botão
+"Pegar nova senha" libera a credencial e volta à lista de filas. O estado
+reativo é gerenciado com Flutter Signals.
 
 Atendentes autenticados podem consultar filas ativas e inativas, selecionar uma
 fila ativa e visualizar os tickets do dia. No cartão
@@ -47,8 +49,9 @@ editar e excluir filas exige sessão de `ADMIN`; a consulta de filas continua
 pública, pois o cliente escolhe a fila sem login.
 
 O token privado do ticket é guardado com `flutter_secure_storage`, enviado
-somente no cabeçalho Bearer e removido após cancelamento confirmado ou rejeição
-da credencial pela API. Na inicialização, o aplicativo tenta restaurar o ticket
+somente no cabeçalho Bearer e removido após cancelamento confirmado, rejeição
+da credencial pela API ou quando o cliente pega uma nova senha depois de
+encerrado o atendimento. Na inicialização, o aplicativo tenta restaurar o ticket
 salvo. Quando o atendente cadastra o link de reunião, o cliente pode abri-lo
 pelo aplicativo; a criação da reunião no Google Meet continua manual.
 
@@ -579,9 +582,10 @@ O aplicativo lista somente filas `ACTIVE`. Ao entrar, o nome é aparado e enviad
 ao backend, que retorna a senha e o token privado. O token persiste em
 `flutter_secure_storage` e é usado como `Authorization: Bearer` para consultar
 ou cancelar o próprio ticket; não é salvo em preferências comuns nem exibido na
-interface. A exclusão da credencial é tentada quando o backend a rejeita ou
-após o cancelamento ser confirmado. Se o armazenamento seguro falhar, a limpeza
-permanece pendente até uma nova tentativa no aplicativo.
+interface. A exclusão da credencial é tentada quando o backend a rejeita, após
+o cancelamento ser confirmado ou quando o cliente pega uma nova senha depois de
+encerrado o atendimento. Se o armazenamento seguro falhar, a limpeza permanece
+pendente até uma nova tentativa no aplicativo.
 
 O link de reunião é apenas lido de `meetingUrl` na consulta do ticket e aberto
 com `url_launcher` quando fornecido pelo backend. A reunião continua sendo

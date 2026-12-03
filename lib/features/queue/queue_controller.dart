@@ -65,6 +65,17 @@ class QueueController {
     ticket.value = value;
   }
 
+  /// O atendimento do ticket foi encerrado (concluído, cancelado ou ausência)
+  /// e o cliente pode liberar a credencial para pegar uma nova senha.
+  bool get hasFinishedTicket {
+    final current = ticket.value;
+    return sessionState.value == ClientSessionState.restored &&
+        current != null &&
+        (current.status == TicketStatus.completed ||
+            current.status == TicketStatus.cancelled ||
+            current.status == TicketStatus.noShow);
+  }
+
   /// O ticket ainda pode mudar no servidor (aguardando, chamado ou em
   /// atendimento) e vale consultá-lo periodicamente.
   bool get hasTicketInProgress {
@@ -446,6 +457,33 @@ class QueueController {
     } finally {
       isCancellingTicket.value = false;
     }
+  }
+
+  /// Remove a credencial de um ticket encerrado e volta à lista de filas, para
+  /// que o cliente possa entrar novamente em uma fila. Se a remoção falhar, o
+  /// ticket continua exibido e a operação pode ser repetida.
+  Future<void> releaseFinishedTicket() async {
+    if (!hasFinishedTicket || isCleaningCredential.value) {
+      return;
+    }
+
+    isCleaningCredential.value = true;
+    actionError.value = null;
+    successMessage.value = null;
+    try {
+      await _tokenStorage.deleteToken();
+      _setTicket(null);
+      sessionState.value = ClientSessionState.noCredential;
+      sessionMessage.value = null;
+      ticketError.value = null;
+    } on ClientTokenStorageException {
+      actionError.value =
+          'Não foi possível liberar a senha encerrada. Tente novamente.';
+      return;
+    } finally {
+      isCleaningCredential.value = false;
+    }
+    await loadQueues();
   }
 
   Future<String> _requiredStoredToken() async {

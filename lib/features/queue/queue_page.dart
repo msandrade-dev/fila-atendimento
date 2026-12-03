@@ -448,6 +448,31 @@ class _TicketView extends StatelessWidget {
             ),
           ),
         ],
+        if (controller.hasFinishedTicket) ...[
+          const SizedBox(height: 20),
+          const Text(
+            'Este atendimento foi encerrado. Para entrar em uma fila novamente, pegue uma nova senha.',
+            key: Key('ticket-finished-notice'),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 12),
+          Center(
+            child: FilledButton.icon(
+              key: const Key('new-ticket-button'),
+              onPressed: controller.isCleaningCredential.value
+                  ? null
+                  : controller.releaseFinishedTicket,
+              icon: controller.isCleaningCredential.value
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.confirmation_number_outlined),
+              label: const Text('Pegar nova senha'),
+            ),
+          ),
+        ],
         const SizedBox(height: 20),
         Wrap(
           alignment: WrapAlignment.center,
