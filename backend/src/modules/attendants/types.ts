@@ -35,4 +35,15 @@ export interface AttendantRepositoryPort {
   createInitialAdmin(input: CreateAttendantRecord): Promise<Attendant>;
   findAll(): Promise<Attendant[]>;
   update(id: string, input: UpdateAttendantRecord): Promise<Attendant | null>;
+  findCredentialsById(id: string): Promise<AttendantCredentials | null>;
+  /**
+   * Grava o novo hash e encerra as sessões ativas do funcionário, exceto
+   * `keepSessionId` (a sessão de quem trocou a própria senha), na mesma
+   * transação.
+   */
+  updatePassword(
+    id: string,
+    passwordHash: string,
+    keepSessionId: string | null,
+  ): Promise<Attendant | null>;
 }

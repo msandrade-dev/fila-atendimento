@@ -19,6 +19,26 @@ export class MemoryAttendantRepository implements AttendantRepositoryPort {
   readonly records: AttendantCredentials[] = [];
   private nextId = 1;
 
+  /** Ligado pelo MemoryAuthSessionRepository para encerrar sessões. */
+  revokeSessions?: (attendantId: string, keepSessionId: string | null) => void;
+
+  async findCredentialsById(id: string): Promise<AttendantCredentials | null> {
+    return this.records.find((record) => record.id === id) ?? null;
+  }
+
+  async updatePassword(
+    id: string,
+    passwordHash: string,
+    keepSessionId: string | null,
+  ): Promise<Attendant | null> {
+    const record = this.records.find((candidate) => candidate.id === id);
+    if (!record) return null;
+    record.passwordHash = passwordHash;
+    record.updatedAt = new Date().toISOString();
+    this.revokeSessions?.(id, keepSessionId);
+    return publicAttendant(record);
+  }
+
   async findCredentialsByEmail(
     email: string,
   ): Promise<AttendantCredentials | null> {
@@ -105,7 +125,18 @@ export class MemoryAuthSessionRepository implements AuthSessionRepositoryPort {
   }> = [];
   private nextId = 1;
 
-  constructor(private readonly attendants: MemoryAttendantRepository) {}
+  constructor(private readonly attendants: MemoryAttendantRepository) {
+    attendants.revokeSessions = (attendantId, keepSessionId) => {
+      for (const session of this.sessions) {
+        if (
+          session.attendantId === attendantId &&
+          session.id !== keepSessionId
+        ) {
+          session.revokedAt ??= new Date();
+        }
+      }
+    };
+  }
 
   async createSession(
     attendantId: string,
