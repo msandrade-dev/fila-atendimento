@@ -79,6 +79,56 @@ async function inTransaction<T>(
 export class AttendantRepository implements AttendantRepositoryPort {
   constructor(private readonly pool: Pool) {}
 
+  async findCredentialsById(id: string): Promise<AttendantCredentials | null> {
+    const result = await this.pool.query<AttendantRow>(
+      `
+        SELECT id, name, email, password_hash, role, is_active,
+               created_at, updated_at
+        FROM attendants
+        WHERE id = $1
+      `,
+      [id],
+    );
+    const row = result.rows[0];
+    return row
+      ? { ...mapAttendant(row), passwordHash: row.password_hash }
+      : null;
+  }
+
+  async updatePassword(
+    id: string,
+    passwordHash: string,
+    keepSessionId: string | null,
+  ): Promise<Attendant | null> {
+    return inTransaction(this.pool, async (client) => {
+      const result = await client.query<AttendantRow>(
+        `
+          UPDATE attendants
+          SET password_hash = $2, updated_at = NOW()
+          WHERE id = $1
+          RETURNING id, name, email, password_hash, role, is_active,
+                    created_at, updated_at
+        `,
+        [id, passwordHash],
+      );
+      const updated = result.rows[0];
+      if (!updated) {
+        return null;
+      }
+      await client.query(
+        `
+          UPDATE attendant_sessions
+          SET revoked_at = COALESCE(revoked_at, NOW())
+          WHERE attendant_id = $1
+            AND revoked_at IS NULL
+            AND ($2::uuid IS NULL OR id <> $2::uuid)
+        `,
+        [id, keepSessionId],
+      );
+      return mapAttendant(updated);
+    });
+  }
+
   async findCredentialsByEmail(
     email: string,
   ): Promise<AttendantCredentials | null> {

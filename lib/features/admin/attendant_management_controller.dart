@@ -148,6 +148,20 @@ class AttendantManagementController {
     }
   }
 
+  /// Define uma senha provisória para outro funcionário. Retorna a mensagem
+  /// de erro, ou `null` em caso de sucesso.
+  Future<String?> resetPassword(AttendantModel attendant, String newPassword) {
+    return _save(
+      request: () async {
+        await _repository.resetPassword(attendant.id, newPassword);
+        return attendant;
+      },
+      onSuccess: (updated) =>
+          'Senha de ${updated.name} redefinida. Informe a nova senha pessoalmente '
+          'e recomende que ${updated.name} a troque em "Alterar minha senha".',
+    );
+  }
+
   Future<String?> _save({
     required Future<AttendantModel> Function() request,
     required String Function(AttendantModel result) onSuccess,

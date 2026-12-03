@@ -16,6 +16,15 @@ const createSchema = z
     role: z.literal('ATTENDANT'),
   })
   .strict();
+const ownPasswordSchema = z
+  .object({
+    currentPassword: z.string().max(1024),
+    newPassword: z.string().max(1024),
+  })
+  .strict();
+const resetPasswordSchema = z
+  .object({ newPassword: z.string().max(1024) })
+  .strict();
 const updateSchema = z
   .object({
     name: z.string().trim().min(1).max(120).optional(),
@@ -48,4 +57,30 @@ export function registerAttendantRoutes(
     const input = updateSchema.parse(request.body);
     return service.update(id, input);
   });
+
+  app.put('/attendants/:id/password', adminOnly, async (request, reply) => {
+    const { id } = idSchema.parse(request.params);
+    const { newPassword } = resetPasswordSchema.parse(request.body);
+    await service.resetPassword({
+      actorId: request.authenticatedAttendant!.id,
+      attendantId: id,
+      newPassword,
+    });
+    return reply.code(204).send();
+  });
+
+  app.post(
+    '/auth/password',
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const input = ownPasswordSchema.parse(request.body);
+      await service.changeOwnPassword({
+        attendantId: request.authenticatedAttendant!.id,
+        sessionId: request.attendantSessionId!,
+        currentPassword: input.currentPassword,
+        newPassword: input.newPassword,
+      });
+      return reply.code(204).send();
+    },
+  );
 }

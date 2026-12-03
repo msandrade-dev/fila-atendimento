@@ -55,6 +55,38 @@ class QueueController {
   Future<void>? _credentialCleanup;
   String? _pendingAccessToken;
 
+  /// Muda sempre que o ticket é alterado por algo que não seja a consulta
+  /// periódica (entrada, cancelamento, limpeza da credencial). Uma consulta
+  /// iniciada antes dessa mudança é descartada, para não exibir dados antigos.
+  int _ticketVersion = 0;
+
+  void _setTicket(TicketModel? value) {
+    _ticketVersion++;
+    ticket.value = value;
+  }
+
+  /// O atendimento do ticket foi encerrado (concluído, cancelado ou ausência)
+  /// e o cliente pode liberar a credencial para pegar uma nova senha.
+  bool get hasFinishedTicket {
+    final current = ticket.value;
+    return sessionState.value == ClientSessionState.restored &&
+        current != null &&
+        (current.status == TicketStatus.completed ||
+            current.status == TicketStatus.cancelled ||
+            current.status == TicketStatus.noShow);
+  }
+
+  /// O ticket ainda pode mudar no servidor (aguardando, chamado ou em
+  /// atendimento) e vale consultá-lo periodicamente.
+  bool get hasTicketInProgress {
+    final current = ticket.value;
+    return sessionState.value == ClientSessionState.restored &&
+        current != null &&
+        (current.status == TicketStatus.waiting ||
+            current.status == TicketStatus.called ||
+            current.status == TicketStatus.inService);
+  }
+
   bool get canJoinQueue =>
       sessionState.value == ClientSessionState.noCredential &&
       !isJoiningQueue.value;
@@ -108,13 +140,13 @@ class QueueController {
       }
 
       if (savedToken == null) {
-        ticket.value = null;
+        _setTicket(null);
         sessionState.value = ClientSessionState.noCredential;
         return;
       }
 
       try {
-        ticket.value = await _ticketRepository.findMine(savedToken);
+        _setTicket(await _ticketRepository.findMine(savedToken));
         sessionState.value = ClientSessionState.restored;
       } on ApiException catch (error) {
         if (error.kind == ApiErrorKind.authentication) {
@@ -168,7 +200,7 @@ class QueueController {
     try {
       await _tokenStorage.deleteToken();
       sessionState.value = ClientSessionState.noCredential;
-      ticket.value = null;
+      _setTicket(null);
       actionError.value = null;
       if (cleaningCancelledTicket) {
         sessionMessage.value = null;
@@ -191,14 +223,16 @@ class QueueController {
     }
   }
 
-  Future<void> loadQueues() {
+  /// Carrega as filas ativas. Com [silent], usado na atualização automática,
+  /// não exibe o indicador de carregamento nem apaga o erro antes da resposta.
+  Future<void> loadQueues({bool silent = false}) {
     final pending = _queueLoad;
     if (pending != null) {
       return pending;
     }
 
     late final Future<void> operation;
-    operation = _loadQueues().whenComplete(() {
+    operation = _loadQueues(silent: silent).whenComplete(() {
       if (identical(_queueLoad, operation)) {
         _queueLoad = null;
       }
@@ -207,17 +241,22 @@ class QueueController {
     return operation;
   }
 
-  Future<void> _loadQueues() async {
-    isLoadingQueues.value = true;
-    queueError.value = null;
+  Future<void> _loadQueues({required bool silent}) async {
+    if (!silent) {
+      isLoadingQueues.value = true;
+      queueError.value = null;
+    }
     try {
       queues.value = await _queueRepository.findActiveQueues();
+      queueError.value = null;
     } on ApiException catch (error) {
       queueError.value = error.message;
     } on FormatException {
       queueError.value = 'Não foi possível carregar as filas disponíveis.';
     } finally {
-      isLoadingQueues.value = false;
+      if (!silent) {
+        isLoadingQueues.value = false;
+      }
     }
   }
 
@@ -244,7 +283,7 @@ class QueueController {
         queueId: queue.id,
         customerName: normalizedName,
       );
-      ticket.value = result.ticket;
+      _setTicket(result.ticket);
       _pendingAccessToken = result.accessToken;
       sessionState.value = ClientSessionState.credentialPersistencePending;
       sessionMessage.value =
@@ -302,7 +341,10 @@ class QueueController {
     }
   }
 
-  Future<void> refreshTicket() {
+  /// Consulta o ticket no backend. Com [silent], usado na atualização
+  /// automática, não exibe o indicador de carregamento nem apaga o erro antes
+  /// da resposta.
+  Future<void> refreshTicket({bool silent = false}) {
     if (sessionState.value != ClientSessionState.restored) {
       return Future<void>.value();
     }
@@ -315,7 +357,7 @@ class QueueController {
     }
 
     late final Future<void> operation;
-    operation = _refreshTicket().whenComplete(() {
+    operation = _refreshTicket(silent: silent).whenComplete(() {
       if (identical(_ticketRefresh, operation)) {
         _ticketRefresh = null;
       }
@@ -324,27 +366,51 @@ class QueueController {
     return operation;
   }
 
-  Future<void> _refreshTicket() async {
-    isLoadingTicket.value = true;
-    ticketError.value = null;
+  Future<void> _refreshTicket({required bool silent}) async {
+    final version = _ticketVersion;
+    bool isStale() =>
+        version != _ticketVersion ||
+        sessionState.value != ClientSessionState.restored;
+
+    if (!silent) {
+      isLoadingTicket.value = true;
+      ticketError.value = null;
+    }
     try {
       final token = await _requiredStoredToken();
-      ticket.value = await _ticketRepository.findMine(token);
+      final result = await _ticketRepository.findMine(token);
+      if (isStale()) {
+        return;
+      }
+      ticket.value = result;
+      ticketError.value = null;
     } on ApiException catch (error) {
+      if (isStale()) {
+        return;
+      }
       if (error.kind == ApiErrorKind.authentication) {
         await _handleRejectedCredential();
       } else {
         ticketError.value = error.message;
       }
     } on ClientTokenStorageException {
-      ticketError.value =
-          'Não foi possível acessar a credencial no armazenamento seguro.';
+      if (!isStale()) {
+        ticketError.value =
+            'Não foi possível acessar a credencial no armazenamento seguro.';
+      }
     } on StateError {
-      ticketError.value = 'Não há credencial segura disponível para o ticket.';
+      if (!isStale()) {
+        ticketError.value =
+            'Não há credencial segura disponível para o ticket.';
+      }
     } on FormatException {
-      ticketError.value = 'A API retornou dados inválidos para o ticket.';
+      if (!isStale()) {
+        ticketError.value = 'A API retornou dados inválidos para o ticket.';
+      }
     } finally {
-      isLoadingTicket.value = false;
+      if (!silent) {
+        isLoadingTicket.value = false;
+      }
     }
   }
 
@@ -365,10 +431,13 @@ class QueueController {
     isCancellingTicket.value = true;
     actionError.value = null;
     successMessage.value = null;
+    // Uma atualização automática em andamento não deve sobrescrever o
+    // resultado do cancelamento.
+    _ticketVersion++;
     try {
       final token = await _requiredStoredToken();
       final cancelledTicket = await _ticketRepository.cancelMine(token);
-      ticket.value = cancelledTicket;
+      _setTicket(cancelledTicket);
       sessionState.value = ClientSessionState.cancellationCleanupPending;
       successMessage.value = 'Sua senha foi cancelada.';
       await retryCredentialCleanup();
@@ -388,6 +457,33 @@ class QueueController {
     } finally {
       isCancellingTicket.value = false;
     }
+  }
+
+  /// Remove a credencial de um ticket encerrado e volta à lista de filas, para
+  /// que o cliente possa entrar novamente em uma fila. Se a remoção falhar, o
+  /// ticket continua exibido e a operação pode ser repetida.
+  Future<void> releaseFinishedTicket() async {
+    if (!hasFinishedTicket || isCleaningCredential.value) {
+      return;
+    }
+
+    isCleaningCredential.value = true;
+    actionError.value = null;
+    successMessage.value = null;
+    try {
+      await _tokenStorage.deleteToken();
+      _setTicket(null);
+      sessionState.value = ClientSessionState.noCredential;
+      sessionMessage.value = null;
+      ticketError.value = null;
+    } on ClientTokenStorageException {
+      actionError.value =
+          'Não foi possível liberar a senha encerrada. Tente novamente.';
+      return;
+    } finally {
+      isCleaningCredential.value = false;
+    }
+    await loadQueues();
   }
 
   Future<String> _requiredStoredToken() async {

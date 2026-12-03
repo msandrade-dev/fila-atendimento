@@ -28,6 +28,8 @@ interface OperationalTicketRow extends QueryResultRow {
   started_by_attendant_id: string | null;
   completed_by_attendant_id: string | null;
   no_show_by_attendant_id: string | null;
+  meeting_url: string | null;
+  meeting_url_updated_at: Date | null;
 }
 
 interface MeetingLinkRow extends QueryResultRow {
@@ -42,6 +44,9 @@ function isoOrNull(value: Date | null): string | null {
 }
 
 function mapOperationalTicket(row: OperationalTicketRow): OperationalTicket {
+  // Mesma regra do acompanhamento do cliente: o link só vale durante o
+  // atendimento. Quem cadastrou o link não é exposto.
+  const hasMeetingLink = row.status === 'CALLED' || row.status === 'IN_SERVICE';
   return {
     id: row.id,
     queueId: row.queue_id,
@@ -61,6 +66,10 @@ function mapOperationalTicket(row: OperationalTicketRow): OperationalTicket {
     startedByAttendantId: row.started_by_attendant_id,
     completedByAttendantId: row.completed_by_attendant_id,
     noShowByAttendantId: row.no_show_by_attendant_id,
+    meetingUrl: hasMeetingLink ? row.meeting_url : null,
+    meetingUrlUpdatedAt: hasMeetingLink
+      ? isoOrNull(row.meeting_url_updated_at)
+      : null,
   };
 }
 
@@ -68,7 +77,8 @@ const ticketReturning = `
   id, queue_id, customer_name, ticket_number, service_date, status, created_at,
   called_at, started_at, completed_at, no_show_at,
   called_by_attendant_id, started_by_attendant_id,
-  completed_by_attendant_id, no_show_by_attendant_id
+  completed_by_attendant_id, no_show_by_attendant_id,
+  meeting_url, meeting_url_updated_at
 `;
 
 async function inTransaction<T>(

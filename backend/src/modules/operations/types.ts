@@ -16,6 +16,9 @@ export interface OperationalTicket {
   startedByAttendantId: string | null;
   completedByAttendantId: string | null;
   noShowByAttendantId: string | null;
+  /** Link da reunião; preenchido somente com o ticket CALLED ou IN_SERVICE. */
+  meetingUrl: string | null;
+  meetingUrlUpdatedAt: string | null;
 }
 
 export interface MeetingLinkAudit {

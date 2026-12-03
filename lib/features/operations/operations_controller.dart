@@ -30,16 +30,17 @@ class OperationsController {
   final actionError = signal<String?>(null);
   final actionMessage = signal<String?>(null);
 
-  /// Links salvos nesta sessão, por id do ticket. A consulta operacional do
-  /// backend ainda não devolve o link cadastrado.
-  final savedMeetingLinks = signal<Map<String, String>>({});
-
   Future<void>? _queueLoad;
   Future<void>? _ticketLoad;
   String? _ticketLoadQueueId;
   int _queueGeneration = 0;
   int _ticketGeneration = 0;
   int _actionGeneration = 0;
+
+  /// Muda sempre que uma ação do atendente altera um ticket localmente. Uma
+  /// consulta iniciada antes da ação é descartada, para não desfazer na tela o
+  /// resultado da ação com dados antigos.
+  int _ticketMutation = 0;
 
   /// Ticket chamado ou em atendimento na fila selecionada. O backend permite
   /// no máximo um por fila e data.
@@ -51,9 +52,14 @@ class OperationsController {
       )
       .firstOrNull;
 
-  /// Link conhecido do ticket: o salvo nesta sessão ou o enviado pela API.
+  /// Link do ticket na versão mais recente da lista, que vem da API e é
+  /// atualizada ao cadastrar um link.
   String? meetingUrlFor(OperationalTicketModel ticket) =>
-      savedMeetingLinks.value[ticket.id] ?? ticket.meetingUrl;
+      tickets.value
+          .where((item) => item.id == ticket.id)
+          .firstOrNull
+          ?.meetingUrl ??
+      ticket.meetingUrl;
 
   int get waitingCount => tickets.value
       .where((ticket) => ticket.status == OperationalTicketStatus.waiting)
@@ -145,15 +151,21 @@ class OperationsController {
     return refreshTickets();
   }
 
-  Future<void> refreshTickets() {
+  /// Recarrega os tickets da fila selecionada. Com [silent], usado na
+  /// atualização automática, não exibe o indicador de carregamento nem apaga o
+  /// erro antes da resposta, e não consulta durante uma ação em andamento.
+  Future<void> refreshTickets({bool silent = false}) {
     final queue = selectedQueue.value;
     if (queue == null || queue.status != QueueStatus.active) {
       return Future<void>.value();
     }
-    return _loadTickets(queue);
+    if (silent && pendingAction.value != null) {
+      return Future<void>.value();
+    }
+    return _loadTickets(queue, silent: silent);
   }
 
-  Future<void> _loadTickets(QueueModel queue) {
+  Future<void> _loadTickets(QueueModel queue, {bool silent = false}) {
     final pending = _ticketLoad;
     if (pending != null && _ticketLoadQueueId == queue.id) {
       return pending;
@@ -161,8 +173,10 @@ class OperationsController {
 
     final generation = ++_ticketGeneration;
     _ticketLoadQueueId = queue.id;
-    isLoadingTickets.value = true;
-    ticketError.value = null;
+    if (!silent) {
+      isLoadingTickets.value = true;
+      ticketError.value = null;
+    }
 
     late final Future<void> operation;
     operation = _fetchTickets(queue, generation).whenComplete(() {
@@ -176,10 +190,16 @@ class OperationsController {
   }
 
   Future<void> _fetchTickets(QueueModel queue, int generation) async {
+    final mutation = _ticketMutation;
     try {
       final result = await _ticketRepository.findQueueTickets(queue.id);
       if (_isCurrentTicketLoad(generation, queue.id)) {
-        tickets.value = result;
+        ticketError.value = null;
+        // Uma ação concluída durante a consulta já atualizou a lista; o
+        // resultado antigo é ignorado e a próxima consulta traz o estado atual.
+        if (mutation == _ticketMutation) {
+          tickets.value = result;
+        }
       }
     } on ApiException catch (error) {
       if (!_isCurrentTicketLoad(generation, queue.id)) {
@@ -271,10 +291,9 @@ class OperationsController {
       queueId: ticket.queueId,
       request: () => _ticketRepository.updateMeetingLink(ticket.id, meetingUrl),
       onSuccess: (MeetingLinkModel link) {
-        savedMeetingLinks.value = {
-          ...savedMeetingLinks.value,
-          link.ticketId: link.meetingUrl,
-        };
+        final current =
+            tickets.value.where((item) => item.id == link.ticketId).firstOrNull;
+        _replaceTicket((current ?? ticket).withMeetingUrl(link.meetingUrl));
         return hadLink
             ? 'Link da reunião da senha ${ticket.ticketNumber} substituído.'
             : 'Link da reunião da senha ${ticket.ticketNumber} cadastrado.';
@@ -368,6 +387,7 @@ class OperationsController {
   }
 
   void _replaceTicket(OperationalTicketModel updated) {
+    _ticketMutation++;
     final current = tickets.value;
     final exists = current.any((ticket) => ticket.id == updated.id);
     final next = exists
@@ -390,7 +410,6 @@ class OperationsController {
 
     _clearTickets();
     _clearAction();
-    savedMeetingLinks.value = {};
   }
 
   void _clearAction() {

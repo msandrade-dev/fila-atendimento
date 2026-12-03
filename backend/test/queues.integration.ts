@@ -7,6 +7,7 @@ import { runMigrations } from '../src/database/migrations.js';
 import { createDatabasePool } from '../src/database/pool.js';
 import { QueueRepository } from '../src/modules/queues/repository.js';
 import { QueueService } from '../src/modules/queues/service.js';
+import { createMemoryAdminAuth } from './staff-test-helpers.js';
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -31,6 +32,7 @@ test(
     let pool: Pool | undefined;
     let app: FastifyInstance | undefined;
     let createdQueueId: string | undefined;
+    const { authService, adminHeaders } = await createMemoryAdminAuth();
 
     try {
       pool = createDatabasePool(testDatabaseUrl!, 4);
@@ -58,11 +60,20 @@ test(
         },
         closeDatabase: () => pool!.end().then(() => undefined),
         queueService: new QueueService(new QueueRepository(pool)),
+        authService,
       });
+
+      const anonymousCreate = await app.inject({
+        method: 'POST',
+        url: '/queues',
+        payload: { name: 'Sem sessão' },
+      });
+      assert.equal(anonymousCreate.statusCode, 401);
 
       const createResponse = await app.inject({
         method: 'POST',
         url: '/queues',
+        headers: adminHeaders,
         payload: {
           name: 'Integração automatizada',
           description: 'Registro temporário da integração',
@@ -100,6 +111,7 @@ test(
       const patchResponse = await app.inject({
         method: 'PATCH',
         url: `/queues/${createdQueue.id}`,
+        headers: adminHeaders,
         payload: {
           name: 'Integração atualizada',
           description: 'Descrição atualizada',
@@ -121,6 +133,7 @@ test(
       const deleteResponse = await app.inject({
         method: 'DELETE',
         url: `/queues/${createdQueue.id}`,
+        headers: adminHeaders,
       });
       assert.equal(deleteResponse.statusCode, 204);
       createdQueueId = undefined;
@@ -136,6 +149,7 @@ test(
           await app.inject({
             method: 'DELETE',
             url: `/queues/${createdQueueId}`,
+            headers: adminHeaders,
           });
         }
       } finally {

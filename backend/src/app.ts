@@ -66,7 +66,11 @@ export function buildApp(dependencies: AppDependencies): FastifyInstance {
   app.decorateRequest('attendantSessionId', null);
 
   if (dependencies.queueService) {
-    registerQueueRoutes(app, dependencies.queueService);
+    registerQueueRoutes(
+      app,
+      dependencies.queueService,
+      dependencies.authService,
+    );
   }
 
   if (dependencies.ticketService) {

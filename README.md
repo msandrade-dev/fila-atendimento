@@ -9,12 +9,13 @@ O objetivo é oferecer uma solução simples para clientes entrarem em uma fila 
 **Em desenvolvimento — integração do fluxo do cliente e da operação dos atendentes com a API REST.**
 
 O cliente pode consultar filas ativas, entrar em uma fila sem criar conta,
-acompanhar a senha e a posição retornadas pelo backend, atualizar manualmente o
-ticket e cancelar uma senha ainda aguardando. O estado reativo é gerenciado com
-Flutter Signals.
+acompanhar a senha e a posição retornadas pelo backend e cancelar uma senha
+ainda aguardando. Quando o atendimento termina (concluído ou ausência), o botão
+"Pegar nova senha" libera a credencial e volta à lista de filas. O estado
+reativo é gerenciado com Flutter Signals.
 
 Atendentes autenticados podem consultar filas ativas e inativas, selecionar uma
-fila ativa e visualizar os tickets do dia, com atualização manual. No cartão
+fila ativa e visualizar os tickets do dia. No cartão
 "Atendimento atual", o atendente chama o próximo cliente, inicia e finaliza o
 atendimento ou registra a ausência do cliente chamado. Finalização e ausência
 exigem confirmação. Conflitos retornados pelo backend, como outro ticket já
@@ -22,30 +23,38 @@ chamado na fila, são exibidos e a lista de tickets é recarregada.
 
 Com um cliente chamado ou em atendimento, o atendente cadastra ou substitui o
 link do Google Meet pelo botão "Cadastrar link". O aplicativo valida o formato
-antes de enviar, com a mesma regra do backend. Como a consulta operacional
-(`GET /queues/:queueId/tickets`) ainda não devolve o link cadastrado, o
-aplicativo exibe o link salvo durante a sessão; após um novo login, o link
-continua salvo no backend e disponível ao cliente, mas não aparece para o
-atendente até ser cadastrado novamente.
+antes de enviar, com a mesma regra do backend. O link cadastrado volta na lista
+de tickets do atendente, inclusive após um novo login ou quando outro atendente
+o cadastra.
+
+As telas são atualizadas automaticamente a cada 10 segundos: o cliente acompanha
+a situação da senha (e recebe o link da reunião) e, sem senha, a lista de filas;
+o atendente acompanha os tickets da fila selecionada. A atualização automática
+não exibe indicador de carregamento, é suspensa com o aplicativo em segundo
+plano e retomada imediatamente ao voltar, e descarta respostas que chegam depois
+de uma ação do usuário, para não exibir dados antigos. O botão "Atualizar"
+continua disponível. A atualização em tempo real por WebSocket, prevista no MVP,
+ainda não foi implementada; até lá, a sincronização é feita por consultas
+periódicas à API REST.
 
 Administradores têm acesso à "Área do administrador", exibida somente para o
 papel `ADMIN`. Nela, a tela "Atendentes" lista a equipe e permite cadastrar
 atendentes (sempre com o papel `ATTENDANT`), editar nome e e-mail e ativar ou
 desativar funcionários. A desativação exige confirmação, e a própria conta não
-pode ser desativada pelo aplicativo. A tela "Filas" lista filas ativas e
+pode ser desativada pelo aplicativo. O administrador também redefine a senha de
+outro funcionário ("Redefinir senha"), definindo uma senha provisória que deve
+ser informada pessoalmente; as sessões abertas desse funcionário são
+encerradas. A tela "Filas" lista filas ativas e
 inativas e permite criar, editar nome e descrição, ativar ou desativar (com
 confirmação) e excluir filas; o backend recusa a exclusão de filas que já
-possuem tickets, e o aplicativo orienta a desativá-las.
-
-> **Pendência de segurança:** as rotas `POST`, `PATCH` e `DELETE /queues` ainda
-> não exigem autenticação no backend. A tela de filas só aparece para `ADMIN`,
-> mas a API aceita essas operações de qualquer cliente. O aplicativo já envia a
-> sessão do administrador nessas chamadas, então proteger as rotas no backend
-> (exigindo `ADMIN`) não exige mudanças no Flutter.
+possuem tickets, e o aplicativo orienta a desativá-las. No backend, criar,
+editar e excluir filas exige sessão de `ADMIN`; a consulta de filas continua
+pública, pois o cliente escolhe a fila sem login.
 
 O token privado do ticket é guardado com `flutter_secure_storage`, enviado
-somente no cabeçalho Bearer e removido após cancelamento confirmado ou rejeição
-da credencial pela API. Na inicialização, o aplicativo tenta restaurar o ticket
+somente no cabeçalho Bearer e removido após cancelamento confirmado, rejeição
+da credencial pela API ou quando o cliente pega uma nova senha depois de
+encerrado o atendimento. Na inicialização, o aplicativo tenta restaurar o ticket
 salvo. Quando o atendente cadastra o link de reunião, o cliente pode abri-lo
 pelo aplicativo; a criação da reunião no Google Meet continua manual.
 
@@ -224,7 +233,9 @@ WebSocket e integração com a API do Google Meet ainda não fazem parte desta e
 O backend fica isolado em `backend/` e utiliza Node.js, TypeScript, Fastify e o cliente
 PostgreSQL `pg`. O fluxo Flutter consome as rotas REST existentes sem alterar o backend.
 
-Pré-requisitos: Node.js 20 ou superior, npm, Docker e Docker Compose.
+Pré-requisitos: Node.js 22 ou superior, npm, Docker e Docker Compose. Versões
+anteriores não executam `npm test`, pois o padrão `test/**/*.test.ts` depende do
+suporte a globs do executor de testes do Node.js.
 
 Para configurar e iniciar o ambiente local:
 
@@ -254,6 +265,7 @@ Scripts principais do backend:
 npm test
 npm run test:integration
 npm run admin:create
+npm run admin:reset-password
 npm run lint
 npm run typecheck
 npm run build
@@ -283,7 +295,7 @@ autenticado. Tokens de sessão são independentes dos tokens de cliente usados e
 `/tickets/me`.
 
 Há dois papéis: `ADMIN` e `ATTENDANT`. Ambos podem consultar e operar filas; somente
-`ADMIN` pode listar, criar e atualizar atendentes. O endpoint de criação aceita
+`ADMIN` pode criar, editar e excluir filas e listar, criar e atualizar atendentes. O endpoint de criação aceita
 somente o papel `ATTENDANT`; alterações cadastrais não permitem mudar papéis.
 
 O primeiro administrador é criado manualmente depois de iniciar o PostgreSQL e
@@ -300,10 +312,33 @@ e inserção são serializadas no banco para impedir criação duplicada concorr
 Não há endpoint público nem bootstrap automático. O script encerra o pool mesmo
 em caso de falha e não exibe senha ou hash.
 
+Qualquer funcionário troca a própria senha pelo botão "Alterar minha senha", na
+área do atendente, informando a senha atual (`POST /auth/password`). A nova senha
+segue a mesma regra do cadastro (12 a 128 caracteres) e deve ser diferente da
+atual. A sessão usada na troca continua ativa e as demais sessões do funcionário
+são encerradas. Senha atual incorreta responde `400`, e não `401`, para não
+encerrar a sessão.
+
+Quem esqueceu a senha pede ao administrador que a redefina
+(`PUT /attendants/:id/password`), o que encerra todas as sessões desse
+funcionário. O administrador não redefine a própria senha por essa rota. Se
+nenhum administrador conseguir entrar, a senha de um administrador pode ser
+redefinida pelo terminal do servidor, dentro de `backend/`:
+
+```bash
+npm run admin:reset-password
+```
+
+O script solicita o e-mail de um administrador, a nova senha e a confirmação,
+sem exibir a senha, e encerra as sessões desse administrador. Ele aceita
+somente contas `ADMIN`. Não há recuperação de senha por e-mail.
+
 Endpoints de funcionários e operação:
 
 - `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`.
+- `POST /auth/password`: troca a própria senha (qualquer funcionário).
 - `POST /attendants`, `GET /attendants`, `PATCH /attendants/:id` (ADMIN).
+- `PUT /attendants/:id/password`: redefine a senha de outro funcionário (ADMIN).
 - `GET /queues/:queueId/tickets` e `POST /queues/:queueId/call-next`.
 - `POST /tickets/:ticketId/start`.
 - `POST /tickets/:ticketId/complete`.
@@ -337,18 +372,21 @@ A resposta inclui `ticketId`, `meetingUrl`, `meetingUrlUpdatedAt` e
 O cliente recebe link e horário somente em `GET /tickets/me` com seu token privado,
 enquanto o ticket estiver chamado ou em atendimento; o responsável pela atualização
 não é exposto. Nos estados `WAITING`, `COMPLETED`, `CANCELLED` e `NO_SHOW`, os dois
-campos retornam `null`. A listagem de tickets do atendente não inclui o link.
+campos retornam `null`. A listagem de tickets do atendente
+(`GET /queues/:queueId/tickets`) e as respostas das ações de atendimento seguem
+a mesma regra: incluem `meetingUrl` e `meetingUrlUpdatedAt` somente com o ticket
+chamado ou em atendimento, sem expor `meetingUrlUpdatedBy`.
 
 Endpoints disponíveis:
 
 - `GET /`: identificação básica do serviço.
 - `GET /health`: verifica se o processo está respondendo.
 - `GET /health/ready`: verifica efetivamente a conexão com PostgreSQL.
-- `POST /queues`: cria uma fila.
+- `POST /queues`: cria uma fila (ADMIN).
 - `GET /queues`: lista filas por data de criação decrescente.
 - `GET /queues/:id`: consulta uma fila por UUID.
-- `PATCH /queues/:id`: atualiza `name`, `description` e/ou `status`.
-- `DELETE /queues/:id`: exclui uma fila sem tickets relacionados.
+- `PATCH /queues/:id`: atualiza `name`, `description` e/ou `status` (ADMIN).
+- `DELETE /queues/:id`: exclui uma fila sem tickets relacionados (ADMIN).
 - `POST /queues/:queueId/tickets`: entra em uma fila ativa e cria uma senha.
 - `GET /tickets/me`: consulta privadamente o ticket pelo token Bearer.
 - `POST /tickets/me/cancel`: cancela privadamente um ticket em estado `WAITING`.
@@ -357,10 +395,16 @@ Uma fila possui `id`, `name`, `description`, `status`, `createdAt` e `updatedAt`
 Os status possíveis são `ACTIVE` e `INACTIVE`; o padrão é `ACTIVE`. O nome é
 obrigatório, aparado nas extremidades e não pode ser vazio.
 
+Criar, editar e excluir filas exige a sessão de um `ADMIN`, obtida em
+`POST /auth/login`. Sem sessão válida, a API responde `401`; com sessão de
+`ATTENDANT`, responde `403`. As consultas `GET /queues` e `GET /queues/:id`
+são públicas.
+
 Exemplo de criação:
 
 ```http
 POST /queues
+Authorization: Bearer <session_token>
 Content-Type: application/json
 
 {"name":"Recepção","description":"Atendimento geral"}
@@ -379,7 +423,8 @@ A resposta inclui `accessToken` uma única vez. Consultas e cancelamentos exigem
 `Authorization: Bearer <token>`; o backend nunca persiste ou retorna o token original,
 apenas seu hash SHA-256. O `customerName` é obrigatório, aparado e não pode ser vazio.
 
-As respostas de entrada inválida usam HTTP `400`, filas inexistentes usam `404`,
+As respostas de entrada inválida usam HTTP `400`, sessão ausente ou inválida usa
+`401`, permissão insuficiente usa `403`, filas inexistentes usam `404`,
 tentativas de exclusão impedidas por tickets usam `409` e falhas inesperadas usam
 `500`, sem expor detalhes do PostgreSQL.
 
@@ -448,38 +493,51 @@ O backend será a autoridade sobre as regras de negócio e os dados persistidos.
 
 ## Estrutura do código
 
-A estrutura atual do código fonte é organizada em módulos:
+O código fonte é organizado por funcionalidade:
 
 ```text
 .
-├── android/                     # Código específico do Android
-├── backend/                     # API Node.js, banco e testes do backend
-│   ├── migrations/              # Migrações versionadas
-│   ├── src/                     # Aplicação, configuração e banco
-│   └── test/                    # Testes automatizados da API
-├── ios/                         # Código específico do iOS
+├── android/ ios/ web/ ...       # Projetos de cada plataforma gerados pelo Flutter
+├── assets/brand/                # Logotipos e ícone do aplicativo
+├── docs/identidade-visual/      # Manual de identidade visual
+├── backend/                     # API Node.js (Fastify), banco e testes do backend
+│   ├── migrations/              # Migrações SQL versionadas
+│   ├── scripts/                 # Script de criação do primeiro administrador
+│   ├── src/
+│   │   ├── config/              # Variáveis de ambiente e CORS
+│   │   ├── database/            # Conexão e execução das migrações
+│   │   └── modules/             # auth, attendants, queues, tickets, operations
+│   └── test/                    # Testes (*.test.ts) e integração (*.integration.ts)
 ├── lib/
-│   ├── main.dart                # Ponto de entrada da aplicação
+│   ├── main.dart                # Ponto de entrada e criação dos controllers
+│   ├── core/
+│   │   ├── config/              # URL da API (API_BASE_URL)
+│   │   ├── errors/              # ApiException e tipos de erro
+│   │   ├── network/             # Cliente HTTP
+│   │   ├── refresh/             # Atualização automática periódica das telas
+│   │   └── serialization/       # Conversão de datas
+│   ├── theme/                   # Cores e tema (identidade visual)
 │   └── features/
-│       ├── home/
-│       │   └── home_page.dart
-│       └── queue/
-│           ├── queue_controller.dart
-│           └── queue_page.dart
-├── linux/                       # Projeto Linux Desktop
-├── macos/                       # Projeto macOS Desktop
+│       ├── home/                # Tela inicial (cliente ou atendente)
+│       ├── queue/               # Cliente: filas, senha, cancelamento e link
+│       ├── auth/                # Login e sessão dos funcionários
+│       ├── operations/          # Atendente: tickets e ações de atendimento
+│       └── admin/               # Administrador: atendentes e filas
 ├── test/
+│   ├── core/                    # Testes da infraestrutura
+│   ├── features/                # Testes por funcionalidade (mesma divisão de lib/)
 │   ├── queue_controller_test.dart
-│   └── widget_test.dart
-├── web/                         # Projeto Web
-├── windows/                     # Projeto Windows Desktop
+│   └── widget_test.dart         # Fluxos completos pelo aplicativo
+├── docker-compose.yml           # PostgreSQL local
 ├── analysis_options.yaml
 ├── pubspec.yaml
 ├── pubspec.lock
 └── README.md
 ```
 
-A estrutura final do código será definida conforme a evolução do projeto e a integração com os componentes de backend e banco de dados.
+Cada funcionalidade segue a mesma divisão: `data/` (repositórios que chamam a
+API), `models/` (conversão do JSON), um controller com o estado em Signals e as
+páginas da interface.
 
 ## Pré-requisitos
 
@@ -551,9 +609,10 @@ O aplicativo lista somente filas `ACTIVE`. Ao entrar, o nome é aparado e enviad
 ao backend, que retorna a senha e o token privado. O token persiste em
 `flutter_secure_storage` e é usado como `Authorization: Bearer` para consultar
 ou cancelar o próprio ticket; não é salvo em preferências comuns nem exibido na
-interface. A exclusão da credencial é tentada quando o backend a rejeita ou
-após o cancelamento ser confirmado. Se o armazenamento seguro falhar, a limpeza
-permanece pendente até uma nova tentativa no aplicativo.
+interface. A exclusão da credencial é tentada quando o backend a rejeita, após
+o cancelamento ser confirmado ou quando o cliente pega uma nova senha depois de
+encerrado o atendimento. Se o armazenamento seguro falhar, a limpeza permanece
+pendente até uma nova tentativa no aplicativo.
 
 O link de reunião é apenas lido de `meetingUrl` na consulta do ticket e aberto
 com `url_launcher` quando fornecido pelo backend. A reunião continua sendo
@@ -627,15 +686,16 @@ flutter test test/widget_test.dart
 ### Executar um teste pelo nome
 
 ```bash
-flutter test test/widget_test.dart --plain-name "exibe a tela inicial do aplicativo"
+flutter test test/widget_test.dart --plain-name "exibe a tela inicial e orienta o cliente às filas"
 ```
 
 Os testes cobrem modelos e conversão JSON, filtragem de filas ativas,
 requisições autenticadas, erros HTTP, persistência abstraída da credencial,
 restauração do ticket, cancelamento, os fluxos de entrada, consulta e abertura
 do link na interface, as ações de atendimento (chamar, iniciar, finalizar e
-registrar ausência), o cadastro do link da reunião pelo atendente e a gestão de
-atendentes e de filas pelo administrador. Os testes usam clientes HTTP simulados e não exigem um
+registrar ausência), o cadastro do link da reunião pelo atendente, a gestão de
+atendentes e de filas pelo administrador, a troca e a redefinição de senha dos
+funcionários e a atualização automática das telas. Os testes usam clientes HTTP simulados e não exigem um
 backend real ou tokens reais.
 
 Toda nova funcionalidade deverá possuir testes adequados ao comportamento implementado.
@@ -679,7 +739,8 @@ Essa organização deverá permitir testar e evoluir cada componente sem criar a
 
 ## Fluxos conceituais do sistema
 
-Os fluxos abaixo são planejados e não representam funcionalidades já implementadas no aplicativo atual.
+Os fluxos abaixo já estão implementados. A fila é aberta e fechada ao ativá-la
+ou desativá-la na área do administrador; o estado "pausada" ainda não existe.
 
 ### Fluxo básico do cliente
 

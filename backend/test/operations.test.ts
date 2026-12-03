@@ -44,6 +44,8 @@ function makeTicket(id: string, ticketNumber: number): OperationalTicket {
     startedByAttendantId: null,
     completedByAttendantId: null,
     noShowByAttendantId: null,
+    meetingUrl: null,
+    meetingUrlUpdatedAt: null,
   };
 }
 
