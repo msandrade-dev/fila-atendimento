@@ -842,6 +842,45 @@ void main() {
       expect(find.byKey(const Key('current-meeting-link')), findsNothing);
     });
   });
+  testWidgets('lista de tickets é atualizada sozinha, sem indicador',
+      (tester) async {
+    var tickets = [_ticketJson(1, 'WAITING')];
+    final harness = _harness((request) async {
+      if (request.url.path == '/queues') {
+        return http.Response(jsonEncode([_queueJson()]), 200);
+      }
+      if (request.url.path == '/queues/$_queueId/tickets') {
+        return http.Response(jsonEncode(tickets), 200);
+      }
+      return http.Response('{}', 404);
+    });
+    addTearDown(harness.client.close);
+    await harness.authController.initialize();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OperationsPage(
+          controller: harness.operationsController,
+          authController: harness.authController,
+          autoRefreshInterval: const Duration(seconds: 5),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('1 cliente aguardando.'), findsOneWidget);
+    expect(
+      find.byKey(const Key('operational-auto-refresh-notice')),
+      findsOneWidget,
+    );
+
+    tickets = [_ticketJson(1, 'WAITING'), _ticketJson(2, 'WAITING')];
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    await tester.pump();
+
+    expect(find.text('2 clientes aguardando.'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+  });
 }
 
 /// Simula as regras do backend para as operações de atendimento.

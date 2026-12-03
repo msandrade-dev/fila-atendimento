@@ -1,3 +1,4 @@
+import 'package:fila_atendimento/core/refresh/periodic_refresh.dart';
 import 'package:fila_atendimento/features/queue/data/meeting_link_launcher.dart';
 import 'package:fila_atendimento/features/queue/models/queue_model.dart';
 import 'package:fila_atendimento/features/queue/models/ticket_model.dart';
@@ -10,23 +11,57 @@ class QueuePage extends StatefulWidget {
   const QueuePage({
     required this.controller,
     required this.meetingLinkLauncher,
+    this.autoRefreshInterval = const Duration(seconds: 10),
     super.key,
   });
 
   final QueueController controller;
   final MeetingLinkLauncher meetingLinkLauncher;
 
+  /// Intervalo da atualização automática do ticket e da lista de filas.
+  /// `null` desativa a atualização automática.
+  final Duration? autoRefreshInterval;
+
   @override
   State<QueuePage> createState() => _QueuePageState();
 }
 
 class _QueuePageState extends State<QueuePage> {
+  PeriodicRefresh? _autoRefresh;
+
   @override
   void initState() {
     super.initState();
     if (widget.controller.ticket.value == null) {
       widget.controller.loadQueues();
     }
+    final interval = widget.autoRefreshInterval;
+    if (interval != null) {
+      _autoRefresh = PeriodicRefresh(
+        interval: interval,
+        onTick: _refreshAutomatically,
+      )..start();
+    }
+  }
+
+  @override
+  void dispose() {
+    _autoRefresh?.dispose();
+    super.dispose();
+  }
+
+  /// Com um ticket em andamento, acompanha sua situação; sem ticket, mantém a
+  /// lista de filas atualizada.
+  Future<void> _refreshAutomatically() {
+    final controller = widget.controller;
+    if (controller.hasTicketInProgress) {
+      return controller.refreshTicket(silent: true);
+    }
+    if (controller.ticket.value == null &&
+        controller.sessionState.value == ClientSessionState.noCredential) {
+      return controller.loadQueues(silent: true);
+    }
+    return Future<void>.value();
   }
 
   @override
@@ -47,6 +82,7 @@ class _QueuePageState extends State<QueuePage> {
                 controller: widget.controller,
                 ticket: ticket,
                 meetingLinkLauncher: widget.meetingLinkLauncher,
+                isAutoRefreshEnabled: _autoRefresh != null,
               );
             }
             return _QueueList(
@@ -268,11 +304,13 @@ class _TicketView extends StatelessWidget {
     required this.controller,
     required this.ticket,
     required this.meetingLinkLauncher,
+    required this.isAutoRefreshEnabled,
   });
 
   final QueueController controller;
   final TicketModel ticket;
   final MeetingLinkLauncher meetingLinkLauncher;
+  final bool isAutoRefreshEnabled;
 
   @override
   Widget build(BuildContext context) {
@@ -445,6 +483,17 @@ class _TicketView extends StatelessWidget {
               ),
           ],
         ),
+        if (isAutoRefreshEnabled && controller.hasTicketInProgress) ...[
+          const SizedBox(height: 12),
+          Text(
+            'A situação da sua senha é atualizada automaticamente.',
+            key: const Key('ticket-auto-refresh-notice'),
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+          ),
+        ],
       ],
     );
   }
