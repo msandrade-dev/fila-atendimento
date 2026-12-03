@@ -30,10 +30,6 @@ class OperationsController {
   final actionError = signal<String?>(null);
   final actionMessage = signal<String?>(null);
 
-  /// Links salvos nesta sessão, por id do ticket. A consulta operacional do
-  /// backend ainda não devolve o link cadastrado.
-  final savedMeetingLinks = signal<Map<String, String>>({});
-
   Future<void>? _queueLoad;
   Future<void>? _ticketLoad;
   String? _ticketLoadQueueId;
@@ -56,9 +52,14 @@ class OperationsController {
       )
       .firstOrNull;
 
-  /// Link conhecido do ticket: o salvo nesta sessão ou o enviado pela API.
+  /// Link do ticket na versão mais recente da lista, que vem da API e é
+  /// atualizada ao cadastrar um link.
   String? meetingUrlFor(OperationalTicketModel ticket) =>
-      savedMeetingLinks.value[ticket.id] ?? ticket.meetingUrl;
+      tickets.value
+          .where((item) => item.id == ticket.id)
+          .firstOrNull
+          ?.meetingUrl ??
+      ticket.meetingUrl;
 
   int get waitingCount => tickets.value
       .where((ticket) => ticket.status == OperationalTicketStatus.waiting)
@@ -290,10 +291,9 @@ class OperationsController {
       queueId: ticket.queueId,
       request: () => _ticketRepository.updateMeetingLink(ticket.id, meetingUrl),
       onSuccess: (MeetingLinkModel link) {
-        savedMeetingLinks.value = {
-          ...savedMeetingLinks.value,
-          link.ticketId: link.meetingUrl,
-        };
+        final current =
+            tickets.value.where((item) => item.id == link.ticketId).firstOrNull;
+        _replaceTicket((current ?? ticket).withMeetingUrl(link.meetingUrl));
         return hadLink
             ? 'Link da reunião da senha ${ticket.ticketNumber} substituído.'
             : 'Link da reunião da senha ${ticket.ticketNumber} cadastrado.';
@@ -410,7 +410,6 @@ class OperationsController {
 
     _clearTickets();
     _clearAction();
-    savedMeetingLinks.value = {};
   }
 
   void _clearAction() {

@@ -21,11 +21,9 @@ chamado na fila, são exibidos e a lista de tickets é recarregada.
 
 Com um cliente chamado ou em atendimento, o atendente cadastra ou substitui o
 link do Google Meet pelo botão "Cadastrar link". O aplicativo valida o formato
-antes de enviar, com a mesma regra do backend. Como a consulta operacional
-(`GET /queues/:queueId/tickets`) ainda não devolve o link cadastrado, o
-aplicativo exibe o link salvo durante a sessão; após um novo login, o link
-continua salvo no backend e disponível ao cliente, mas não aparece para o
-atendente até ser cadastrado novamente.
+antes de enviar, com a mesma regra do backend. O link cadastrado volta na lista
+de tickets do atendente, inclusive após um novo login ou quando outro atendente
+o cadastra.
 
 As telas são atualizadas automaticamente a cada 10 segundos: o cliente acompanha
 a situação da senha (e recebe o link da reunião) e, sem senha, a lista de filas;
@@ -344,7 +342,10 @@ A resposta inclui `ticketId`, `meetingUrl`, `meetingUrlUpdatedAt` e
 O cliente recebe link e horário somente em `GET /tickets/me` com seu token privado,
 enquanto o ticket estiver chamado ou em atendimento; o responsável pela atualização
 não é exposto. Nos estados `WAITING`, `COMPLETED`, `CANCELLED` e `NO_SHOW`, os dois
-campos retornam `null`. A listagem de tickets do atendente não inclui o link.
+campos retornam `null`. A listagem de tickets do atendente
+(`GET /queues/:queueId/tickets`) e as respostas das ações de atendimento seguem
+a mesma regra: incluem `meetingUrl` e `meetingUrlUpdatedAt` somente com o ticket
+chamado ou em atendimento, sem expor `meetingUrlUpdatedBy`.
 
 Endpoints disponíveis:
 

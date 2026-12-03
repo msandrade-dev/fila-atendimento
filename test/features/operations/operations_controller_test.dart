@@ -699,8 +699,13 @@ void main() {
       expect(repository.actionCalls, ['meeting-link:1', 'meeting-link:1']);
       expect(controller.pendingAction.value, isNull);
 
+      expect(
+        controller.currentTicket?.meetingUrl,
+        'https://meet.google.com/xyz-wxyz-xyz',
+      );
+
       controller.clearSessionData();
-      expect(controller.savedMeetingLinks.value, isEmpty);
+      expect(controller.meetingUrlFor(ticket), isNull);
     });
 
     test('link recusado pelo backend apresenta a mensagem e recarrega',
@@ -724,12 +729,11 @@ void main() {
         controller.actionError.value,
         'O link só pode ser atualizado durante o atendimento',
       );
-      expect(controller.savedMeetingLinks.value, isEmpty);
+      expect(controller.meetingUrlFor(controller.currentTicket!), isNull);
       expect(repository.calls, [_activeQueueId, _activeQueueId]);
     });
 
-    test('usa o link enviado pela API quando não há link salvo na sessão',
-        () async {
+    test('usa o link enviado pela API', () async {
       final ticket = OperationalTicketModel.fromJson({
         'id': '1',
         'queueId': _activeQueueId,
@@ -839,6 +843,43 @@ void main() {
       repository.result = (_) async => [_ticket(1)];
       await controller.refreshTickets(silent: true);
       expect(controller.ticketError.value, isNull);
+    });
+
+    test('link cadastrado por outro atendente chega pela atualização',
+        () async {
+      final (controller, repository) = await loaded();
+      const url = 'https://meet.google.com/abc-defg-hij';
+      repository.result = (_) async => [
+            _ticketWithStatus(1, OperationalTicketStatus.called)
+                .withMeetingUrl(url),
+          ];
+
+      await controller.refreshTickets(silent: true);
+
+      expect(controller.meetingUrlFor(controller.currentTicket!), url);
+    });
+
+    test('resposta antiga não apaga o link recém-cadastrado', () async {
+      final called = _ticketWithStatus(1, OperationalTicketStatus.called);
+      final (controller, repository) = await loaded();
+      repository.result = (_) async => [called];
+      await controller.refreshTickets();
+      const url = 'https://meet.google.com/abc-defg-hij';
+      final staleResponse = Completer<List<OperationalTicketModel>>();
+      repository.result = (_) => staleResponse.future;
+      repository.meetingLinkResult =
+          (ticketId, meetingUrl) async => MeetingLinkModel(
+                ticketId: ticketId,
+                meetingUrl: meetingUrl,
+                updatedAt: DateTime.utc(2026, 12, 1, 10, 30),
+              );
+
+      final refresh = controller.refreshTickets(silent: true);
+      await controller.saveMeetingLink(called, url);
+      staleResponse.complete([called]);
+      await refresh;
+
+      expect(controller.meetingUrlFor(called), url);
     });
   });
 }
