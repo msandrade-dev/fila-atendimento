@@ -3,6 +3,7 @@ import 'package:fila_atendimento/features/admin/attendant_management_controller.
 import 'package:fila_atendimento/features/admin/queue_management_controller.dart';
 import 'package:fila_atendimento/features/auth/auth_controller.dart';
 import 'package:fila_atendimento/features/auth/models/attendant_model.dart';
+import 'package:fila_atendimento/features/auth/password_form_dialog.dart';
 import 'package:fila_atendimento/features/operations/operations_controller.dart';
 import 'package:fila_atendimento/features/operations/operations_page.dart';
 import 'package:flutter/material.dart';
@@ -386,6 +387,15 @@ class _AttendantAccessPageState extends State<AttendantAccessPage> {
             label: const Text('Área do administrador'),
           ),
         ],
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          key: const Key('open-change-password-button'),
+          onPressed: widget.controller.state.value is AuthAuthenticated
+              ? _openChangePasswordDialog
+              : null,
+          icon: const Icon(Icons.password),
+          label: const Text('Alterar minha senha'),
+        ),
         const SizedBox(height: 20),
         FilledButton.icon(
           key: const Key('attendant-logout-button'),
@@ -399,6 +409,39 @@ class _AttendantAccessPageState extends State<AttendantAccessPage> {
         ),
       ],
     );
+  }
+
+  Future<void> _openChangePasswordDialog() async {
+    var changed = false;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => PasswordFormDialog(
+        title: 'Alterar minha senha',
+        description:
+            'Você continuará conectado neste aparelho. Os outros aparelhos precisarão entrar novamente.',
+        submitLabel: 'Alterar senha',
+        askCurrentPassword: true,
+        onSubmit: (data) async {
+          final error = await widget.controller.changeOwnPassword(
+            currentPassword: data.currentPassword!,
+            newPassword: data.newPassword,
+          );
+          changed = error == null &&
+              widget.controller.state.value is AuthAuthenticated;
+          return error;
+        },
+      ),
+    );
+    if (changed && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          key: Key('change-password-success'),
+          content: Text(
+            'Senha alterada. Os outros aparelhos precisarão entrar novamente.',
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _runControllerAction(

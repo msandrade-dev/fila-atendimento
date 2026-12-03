@@ -84,6 +84,7 @@ class _FakeAdminBackend {
 
   final List<_StoredAttendant> attendants;
   final requests = <String>[];
+  final passwordBodies = <Map<String, dynamic>>[];
   bool rejectSession = false;
   final queues = <_StoredQueue>[
     _StoredQueue(_queueId, 'Recepção', 'Atendimento geral', 'ACTIVE',
@@ -99,6 +100,27 @@ class _FakeAdminBackend {
     requests.add('${request.method} $path');
     if (rejectSession) {
       return _error(401, 'UNAUTHORIZED', 'Autenticação inválida');
+    }
+    if (request.method == 'POST' && path == '/auth/password') {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      passwordBodies.add(body);
+      if (body['currentPassword'] != 'senha atual correta') {
+        return _error(400, 'VALIDATION_ERROR', 'Senha atual incorreta');
+      }
+      return http.Response('', 204);
+    }
+    final passwordMatch =
+        RegExp(r'^/attendants/([^/]+)/password$').firstMatch(path);
+    if (request.method == 'PUT' && passwordMatch != null) {
+      passwordBodies.add(jsonDecode(request.body) as Map<String, dynamic>);
+      if (passwordMatch[1] == _adminId) {
+        return _error(
+          400,
+          'VALIDATION_ERROR',
+          'Para trocar a sua própria senha, use "Alterar minha senha"',
+        );
+      }
+      return http.Response('', 204);
     }
     if (request.method == 'GET' && path == '/attendants') {
       return _ok(attendants.map(_json).toList());
@@ -638,6 +660,142 @@ void main() {
       expect(find.byKey(const Key('queue-name-field')), findsNothing);
       expect(find.text('Triagem'), findsNothing);
       expect(find.text('Fila Triagem excluída.'), findsOneWidget);
+    });
+  });
+
+  group('senhas', () {
+    Future<void> fillPasswordForm(
+      WidgetTester tester, {
+      String? current,
+      String? newPassword,
+      String? confirmation,
+    }) async {
+      if (current != null) {
+        await tester.enterText(
+          find.byKey(const Key('current-password-field')),
+          current,
+        );
+      }
+      if (newPassword != null) {
+        await tester.enterText(
+          find.byKey(const Key('new-password-field')),
+          newPassword,
+        );
+      }
+      if (confirmation != null) {
+        await tester.enterText(
+          find.byKey(const Key('new-password-confirmation-field')),
+          confirmation,
+        );
+      }
+      await tester.tap(find.byKey(const Key('confirm-password-form-button')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+        'atendente troca a própria senha com validação e erro no diálogo',
+        (tester) async {
+      final backend =
+          await _openAttendantArea(tester, sessionRole: 'ATTENDANT');
+
+      await tester.tap(find.byKey(const Key('open-change-password-button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Alterar minha senha'), findsWidgets);
+
+      await fillPasswordForm(tester);
+      expect(find.text('Informe a senha atual.'), findsOneWidget);
+      expect(
+        find.text('A senha deve ter entre 12 e 128 caracteres.'),
+        findsOneWidget,
+      );
+
+      await fillPasswordForm(
+        tester,
+        current: 'senha atual correta',
+        newPassword: 'senha atual correta',
+        confirmation: 'senha atual correta',
+      );
+      expect(
+        find.text('A nova senha deve ser diferente da atual.'),
+        findsOneWidget,
+      );
+
+      await fillPasswordForm(
+        tester,
+        current: 'senha atual correta',
+        newPassword: 'nova senha bem forte',
+        confirmation: 'outra senha qualquer',
+      );
+      expect(find.text('As senhas não conferem.'), findsOneWidget);
+      expect(backend.passwordBodies, isEmpty);
+
+      await fillPasswordForm(
+        tester,
+        current: 'senha errada qualquer',
+        confirmation: 'nova senha bem forte',
+      );
+      expect(find.byKey(const Key('password-form-error')), findsOneWidget);
+      expect(find.text('Senha atual incorreta'), findsOneWidget);
+      expect(find.byKey(const Key('new-password-field')), findsOneWidget);
+
+      await fillPasswordForm(tester, current: 'senha atual correta');
+
+      expect(find.byKey(const Key('new-password-field')), findsNothing);
+      expect(find.byKey(const Key('change-password-success')), findsOneWidget);
+      expect(
+        find.byKey(const Key('attendant-access-authenticated')),
+        findsOneWidget,
+      );
+      expect(backend.passwordBodies.last, {
+        'currentPassword': 'senha atual correta',
+        'newPassword': 'nova senha bem forte',
+      });
+    });
+
+    testWidgets('admin redefine a senha de outro atendente, não a própria',
+        (tester) async {
+      final backend = await _openAttendants(tester);
+
+      expect(
+        find.byKey(const Key('reset-password-$_adminId')),
+        findsNothing,
+      );
+      await tester.tap(find.byKey(const Key('reset-password-$_attendantId')));
+      await tester.pumpAndSettle();
+      expect(find.text('Redefinir senha'), findsOneWidget);
+      expect(find.byKey(const Key('current-password-field')), findsNothing);
+
+      await fillPasswordForm(
+        tester,
+        newPassword: 'senha provisória 2026',
+        confirmation: 'senha provisória 2026',
+      );
+
+      expect(find.byKey(const Key('new-password-field')), findsNothing);
+      expect(backend.requests.last, 'PUT /attendants/$_attendantId/password');
+      expect(backend.passwordBodies.last, {
+        'newPassword': 'senha provisória 2026',
+      });
+      expect(
+        find.text(
+          'Senha de Bruno redefinida. Informe a nova senha pessoalmente '
+          'e recomende que Bruno a troque em "Alterar minha senha".',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('lista de atendentes cabe em tela de celular estreita',
+        (tester) async {
+      await _openAttendants(tester);
+      tester.view.physicalSize = const Size(360, 1600);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(
+        find.byKey(const Key('reset-password-$_attendantId')),
+        findsOneWidget,
+      );
     });
   });
 }

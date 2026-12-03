@@ -35,6 +35,14 @@ class _FakeRepository implements AttendantManagementRepository {
     bool? isActive,
   )? updateResult;
   final updates = <Map<String, Object?>>[];
+  Future<void> Function(String id, String newPassword)? resetPasswordResult;
+  final passwordResets = <String>[];
+
+  @override
+  Future<void> resetPassword(String id, String newPassword) {
+    passwordResets.add(id);
+    return resetPasswordResult!(id, newPassword);
+  }
 
   @override
   Future<List<AttendantModel>> findAll() => findAllResult();
@@ -282,5 +290,46 @@ void main() {
     expect(controller.attendants.value, isEmpty);
     expect(controller.actionMessage.value, isNull);
     expect(controller.isSaving.value, isFalse);
+  });
+
+  group('redefinição de senha', () {
+    test('redefine e orienta o administrador', () async {
+      final repository = _FakeRepository()
+        ..resetPasswordResult = (_, __) async {};
+      final controller = AttendantManagementController(repository: repository);
+
+      final error = await controller.resetPassword(
+        _attendant('2'),
+        'senha provisória 2026',
+      );
+
+      expect(error, isNull);
+      expect(repository.passwordResets, ['2']);
+      expect(
+        controller.actionMessage.value,
+        'Senha de Bruno redefinida. Informe a nova senha pessoalmente '
+        'e recomende que Bruno a troque em "Alterar minha senha".',
+      );
+      expect(controller.isSaving.value, isFalse);
+    });
+
+    test('erro do backend volta para o diálogo', () async {
+      final repository = _FakeRepository()
+        ..resetPasswordResult = (_, __) async => throw const ApiException(
+              kind: ApiErrorKind.validation,
+              statusCode: 400,
+              message: 'A senha deve ter entre 12 e 128 caracteres',
+            );
+      final controller = AttendantManagementController(repository: repository);
+
+      final error = await controller.resetPassword(
+        _attendant('2'),
+        'senha provisória 2026',
+      );
+
+      expect(error, 'A senha deve ter entre 12 e 128 caracteres');
+      expect(controller.actionMessage.value, isNull);
+      expect(controller.isSaving.value, isFalse);
+    });
   });
 }

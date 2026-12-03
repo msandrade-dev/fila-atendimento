@@ -37,6 +37,28 @@ class AuthRepository {
     return AttendantModel.fromJson(response);
   }
 
+  /// Troca a senha do funcionário autenticado. O backend mantém esta sessão
+  /// e encerra as demais.
+  Future<void> changePassword(
+    String attendantToken, {
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final response = await _apiClient.post(
+      'auth/password',
+      body: {
+        'currentPassword': currentPassword,
+        'newPassword': newPassword,
+      },
+      headers: _authorizationHeader(attendantToken),
+    );
+    if (response != null) {
+      throw const FormatException(
+        'A resposta da troca de senha deve ser HTTP 204.',
+      );
+    }
+  }
+
   Future<void> logout(String attendantToken) async {
     final response = await _apiClient.post(
       'auth/logout',

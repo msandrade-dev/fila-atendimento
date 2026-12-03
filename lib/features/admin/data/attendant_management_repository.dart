@@ -79,6 +79,27 @@ class AttendantManagementRepository {
     });
   }
 
+  /// Define uma senha provisória para outro funcionário. O backend encerra
+  /// todas as sessões dele.
+  Future<void> resetPassword(String id, String newPassword) {
+    if (id.trim().isEmpty) {
+      throw ArgumentError.value(id, 'id');
+    }
+    final encodedId = Uri.encodeComponent(id);
+    return _authController.withAuthenticatedRequest((attendantToken) async {
+      final response = await _apiClient.put(
+        'attendants/$encodedId/password',
+        body: {'newPassword': newPassword},
+        headers: _authorization(attendantToken),
+      );
+      if (response != null) {
+        throw const FormatException(
+          'A resposta da redefinição de senha deve ser HTTP 204.',
+        );
+      }
+    });
+  }
+
   Map<String, String> _authorization(String attendantToken) =>
       {'Authorization': 'Bearer $attendantToken'};
 
