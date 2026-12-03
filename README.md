@@ -35,13 +35,9 @@ desativar funcionários. A desativação exige confirmação, e a própria conta
 pode ser desativada pelo aplicativo. A tela "Filas" lista filas ativas e
 inativas e permite criar, editar nome e descrição, ativar ou desativar (com
 confirmação) e excluir filas; o backend recusa a exclusão de filas que já
-possuem tickets, e o aplicativo orienta a desativá-las.
-
-> **Pendência de segurança:** as rotas `POST`, `PATCH` e `DELETE /queues` ainda
-> não exigem autenticação no backend. A tela de filas só aparece para `ADMIN`,
-> mas a API aceita essas operações de qualquer cliente. O aplicativo já envia a
-> sessão do administrador nessas chamadas, então proteger as rotas no backend
-> (exigindo `ADMIN`) não exige mudanças no Flutter.
+possuem tickets, e o aplicativo orienta a desativá-las. No backend, criar,
+editar e excluir filas exige sessão de `ADMIN`; a consulta de filas continua
+pública, pois o cliente escolhe a fila sem login.
 
 O token privado do ticket é guardado com `flutter_secure_storage`, enviado
 somente no cabeçalho Bearer e removido após cancelamento confirmado ou rejeição
@@ -224,7 +220,9 @@ WebSocket e integração com a API do Google Meet ainda não fazem parte desta e
 O backend fica isolado em `backend/` e utiliza Node.js, TypeScript, Fastify e o cliente
 PostgreSQL `pg`. O fluxo Flutter consome as rotas REST existentes sem alterar o backend.
 
-Pré-requisitos: Node.js 20 ou superior, npm, Docker e Docker Compose.
+Pré-requisitos: Node.js 22 ou superior, npm, Docker e Docker Compose. Versões
+anteriores não executam `npm test`, pois o padrão `test/**/*.test.ts` depende do
+suporte a globs do executor de testes do Node.js.
 
 Para configurar e iniciar o ambiente local:
 
@@ -283,7 +281,7 @@ autenticado. Tokens de sessão são independentes dos tokens de cliente usados e
 `/tickets/me`.
 
 Há dois papéis: `ADMIN` e `ATTENDANT`. Ambos podem consultar e operar filas; somente
-`ADMIN` pode listar, criar e atualizar atendentes. O endpoint de criação aceita
+`ADMIN` pode criar, editar e excluir filas e listar, criar e atualizar atendentes. O endpoint de criação aceita
 somente o papel `ATTENDANT`; alterações cadastrais não permitem mudar papéis.
 
 O primeiro administrador é criado manualmente depois de iniciar o PostgreSQL e
@@ -344,11 +342,11 @@ Endpoints disponíveis:
 - `GET /`: identificação básica do serviço.
 - `GET /health`: verifica se o processo está respondendo.
 - `GET /health/ready`: verifica efetivamente a conexão com PostgreSQL.
-- `POST /queues`: cria uma fila.
+- `POST /queues`: cria uma fila (ADMIN).
 - `GET /queues`: lista filas por data de criação decrescente.
 - `GET /queues/:id`: consulta uma fila por UUID.
-- `PATCH /queues/:id`: atualiza `name`, `description` e/ou `status`.
-- `DELETE /queues/:id`: exclui uma fila sem tickets relacionados.
+- `PATCH /queues/:id`: atualiza `name`, `description` e/ou `status` (ADMIN).
+- `DELETE /queues/:id`: exclui uma fila sem tickets relacionados (ADMIN).
 - `POST /queues/:queueId/tickets`: entra em uma fila ativa e cria uma senha.
 - `GET /tickets/me`: consulta privadamente o ticket pelo token Bearer.
 - `POST /tickets/me/cancel`: cancela privadamente um ticket em estado `WAITING`.
@@ -357,10 +355,16 @@ Uma fila possui `id`, `name`, `description`, `status`, `createdAt` e `updatedAt`
 Os status possíveis são `ACTIVE` e `INACTIVE`; o padrão é `ACTIVE`. O nome é
 obrigatório, aparado nas extremidades e não pode ser vazio.
 
+Criar, editar e excluir filas exige a sessão de um `ADMIN`, obtida em
+`POST /auth/login`. Sem sessão válida, a API responde `401`; com sessão de
+`ATTENDANT`, responde `403`. As consultas `GET /queues` e `GET /queues/:id`
+são públicas.
+
 Exemplo de criação:
 
 ```http
 POST /queues
+Authorization: Bearer <session_token>
 Content-Type: application/json
 
 {"name":"Recepção","description":"Atendimento geral"}
@@ -379,7 +383,8 @@ A resposta inclui `accessToken` uma única vez. Consultas e cancelamentos exigem
 `Authorization: Bearer <token>`; o backend nunca persiste ou retorna o token original,
 apenas seu hash SHA-256. O `customerName` é obrigatório, aparado e não pode ser vazio.
 
-As respostas de entrada inválida usam HTTP `400`, filas inexistentes usam `404`,
+As respostas de entrada inválida usam HTTP `400`, sessão ausente ou inválida usa
+`401`, permissão insuficiente usa `403`, filas inexistentes usam `404`,
 tentativas de exclusão impedidas por tickets usam `409` e falhas inesperadas usam
 `500`, sem expor detalhes do PostgreSQL.
 
