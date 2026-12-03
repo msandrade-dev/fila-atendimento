@@ -9,12 +9,11 @@ O objetivo é oferecer uma solução simples para clientes entrarem em uma fila 
 **Em desenvolvimento — integração do fluxo do cliente e da operação dos atendentes com a API REST.**
 
 O cliente pode consultar filas ativas, entrar em uma fila sem criar conta,
-acompanhar a senha e a posição retornadas pelo backend, atualizar manualmente o
-ticket e cancelar uma senha ainda aguardando. O estado reativo é gerenciado com
-Flutter Signals.
+acompanhar a senha e a posição retornadas pelo backend e cancelar uma senha
+ainda aguardando. O estado reativo é gerenciado com Flutter Signals.
 
 Atendentes autenticados podem consultar filas ativas e inativas, selecionar uma
-fila ativa e visualizar os tickets do dia, com atualização manual. No cartão
+fila ativa e visualizar os tickets do dia. No cartão
 "Atendimento atual", o atendente chama o próximo cliente, inicia e finaliza o
 atendimento ou registra a ausência do cliente chamado. Finalização e ausência
 exigem confirmação. Conflitos retornados pelo backend, como outro ticket já
@@ -27,6 +26,16 @@ antes de enviar, com a mesma regra do backend. Como a consulta operacional
 aplicativo exibe o link salvo durante a sessão; após um novo login, o link
 continua salvo no backend e disponível ao cliente, mas não aparece para o
 atendente até ser cadastrado novamente.
+
+As telas são atualizadas automaticamente a cada 10 segundos: o cliente acompanha
+a situação da senha (e recebe o link da reunião) e, sem senha, a lista de filas;
+o atendente acompanha os tickets da fila selecionada. A atualização automática
+não exibe indicador de carregamento, é suspensa com o aplicativo em segundo
+plano e retomada imediatamente ao voltar, e descarta respostas que chegam depois
+de uma ação do usuário, para não exibir dados antigos. O botão "Atualizar"
+continua disponível. A atualização em tempo real por WebSocket, prevista no MVP,
+ainda não foi implementada; até lá, a sincronização é feita por consultas
+periódicas à API REST.
 
 Administradores têm acesso à "Área do administrador", exibida somente para o
 papel `ADMIN`. Nela, a tela "Atendentes" lista a equipe e permite cadastrar
@@ -453,38 +462,51 @@ O backend será a autoridade sobre as regras de negócio e os dados persistidos.
 
 ## Estrutura do código
 
-A estrutura atual do código fonte é organizada em módulos:
+O código fonte é organizado por funcionalidade:
 
 ```text
 .
-├── android/                     # Código específico do Android
-├── backend/                     # API Node.js, banco e testes do backend
-│   ├── migrations/              # Migrações versionadas
-│   ├── src/                     # Aplicação, configuração e banco
-│   └── test/                    # Testes automatizados da API
-├── ios/                         # Código específico do iOS
+├── android/ ios/ web/ ...       # Projetos de cada plataforma gerados pelo Flutter
+├── assets/brand/                # Logotipos e ícone do aplicativo
+├── docs/identidade-visual/      # Manual de identidade visual
+├── backend/                     # API Node.js (Fastify), banco e testes do backend
+│   ├── migrations/              # Migrações SQL versionadas
+│   ├── scripts/                 # Script de criação do primeiro administrador
+│   ├── src/
+│   │   ├── config/              # Variáveis de ambiente e CORS
+│   │   ├── database/            # Conexão e execução das migrações
+│   │   └── modules/             # auth, attendants, queues, tickets, operations
+│   └── test/                    # Testes (*.test.ts) e integração (*.integration.ts)
 ├── lib/
-│   ├── main.dart                # Ponto de entrada da aplicação
+│   ├── main.dart                # Ponto de entrada e criação dos controllers
+│   ├── core/
+│   │   ├── config/              # URL da API (API_BASE_URL)
+│   │   ├── errors/              # ApiException e tipos de erro
+│   │   ├── network/             # Cliente HTTP
+│   │   ├── refresh/             # Atualização automática periódica das telas
+│   │   └── serialization/       # Conversão de datas
+│   ├── theme/                   # Cores e tema (identidade visual)
 │   └── features/
-│       ├── home/
-│       │   └── home_page.dart
-│       └── queue/
-│           ├── queue_controller.dart
-│           └── queue_page.dart
-├── linux/                       # Projeto Linux Desktop
-├── macos/                       # Projeto macOS Desktop
+│       ├── home/                # Tela inicial (cliente ou atendente)
+│       ├── queue/               # Cliente: filas, senha, cancelamento e link
+│       ├── auth/                # Login e sessão dos funcionários
+│       ├── operations/          # Atendente: tickets e ações de atendimento
+│       └── admin/               # Administrador: atendentes e filas
 ├── test/
+│   ├── core/                    # Testes da infraestrutura
+│   ├── features/                # Testes por funcionalidade (mesma divisão de lib/)
 │   ├── queue_controller_test.dart
-│   └── widget_test.dart
-├── web/                         # Projeto Web
-├── windows/                     # Projeto Windows Desktop
+│   └── widget_test.dart         # Fluxos completos pelo aplicativo
+├── docker-compose.yml           # PostgreSQL local
 ├── analysis_options.yaml
 ├── pubspec.yaml
 ├── pubspec.lock
 └── README.md
 ```
 
-A estrutura final do código será definida conforme a evolução do projeto e a integração com os componentes de backend e banco de dados.
+Cada funcionalidade segue a mesma divisão: `data/` (repositórios que chamam a
+API), `models/` (conversão do JSON), um controller com o estado em Signals e as
+páginas da interface.
 
 ## Pré-requisitos
 
@@ -632,15 +654,15 @@ flutter test test/widget_test.dart
 ### Executar um teste pelo nome
 
 ```bash
-flutter test test/widget_test.dart --plain-name "exibe a tela inicial do aplicativo"
+flutter test test/widget_test.dart --plain-name "exibe a tela inicial e orienta o cliente às filas"
 ```
 
 Os testes cobrem modelos e conversão JSON, filtragem de filas ativas,
 requisições autenticadas, erros HTTP, persistência abstraída da credencial,
 restauração do ticket, cancelamento, os fluxos de entrada, consulta e abertura
 do link na interface, as ações de atendimento (chamar, iniciar, finalizar e
-registrar ausência), o cadastro do link da reunião pelo atendente e a gestão de
-atendentes e de filas pelo administrador. Os testes usam clientes HTTP simulados e não exigem um
+registrar ausência), o cadastro do link da reunião pelo atendente, a gestão de
+atendentes e de filas pelo administrador e a atualização automática das telas. Os testes usam clientes HTTP simulados e não exigem um
 backend real ou tokens reais.
 
 Toda nova funcionalidade deverá possuir testes adequados ao comportamento implementado.
@@ -684,7 +706,8 @@ Essa organização deverá permitir testar e evoluir cada componente sem criar a
 
 ## Fluxos conceituais do sistema
 
-Os fluxos abaixo são planejados e não representam funcionalidades já implementadas no aplicativo atual.
+Os fluxos abaixo já estão implementados. A fila é aberta e fechada ao ativá-la
+ou desativá-la na área do administrador; o estado "pausada" ainda não existe.
 
 ### Fluxo básico do cliente
 
