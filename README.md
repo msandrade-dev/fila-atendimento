@@ -41,7 +41,10 @@ Administradores têm acesso à "Área do administrador", exibida somente para o
 papel `ADMIN`. Nela, a tela "Atendentes" lista a equipe e permite cadastrar
 atendentes (sempre com o papel `ATTENDANT`), editar nome e e-mail e ativar ou
 desativar funcionários. A desativação exige confirmação, e a própria conta não
-pode ser desativada pelo aplicativo. A tela "Filas" lista filas ativas e
+pode ser desativada pelo aplicativo. O administrador também redefine a senha de
+outro funcionário ("Redefinir senha"), definindo uma senha provisória que deve
+ser informada pessoalmente; as sessões abertas desse funcionário são
+encerradas. A tela "Filas" lista filas ativas e
 inativas e permite criar, editar nome e descrição, ativar ou desativar (com
 confirmação) e excluir filas; o backend recusa a exclusão de filas que já
 possuem tickets, e o aplicativo orienta a desativá-las. No backend, criar,
@@ -262,6 +265,7 @@ Scripts principais do backend:
 npm test
 npm run test:integration
 npm run admin:create
+npm run admin:reset-password
 npm run lint
 npm run typecheck
 npm run build
@@ -308,10 +312,33 @@ e inserção são serializadas no banco para impedir criação duplicada concorr
 Não há endpoint público nem bootstrap automático. O script encerra o pool mesmo
 em caso de falha e não exibe senha ou hash.
 
+Qualquer funcionário troca a própria senha pelo botão "Alterar minha senha", na
+área do atendente, informando a senha atual (`POST /auth/password`). A nova senha
+segue a mesma regra do cadastro (12 a 128 caracteres) e deve ser diferente da
+atual. A sessão usada na troca continua ativa e as demais sessões do funcionário
+são encerradas. Senha atual incorreta responde `400`, e não `401`, para não
+encerrar a sessão.
+
+Quem esqueceu a senha pede ao administrador que a redefina
+(`PUT /attendants/:id/password`), o que encerra todas as sessões desse
+funcionário. O administrador não redefine a própria senha por essa rota. Se
+nenhum administrador conseguir entrar, a senha de um administrador pode ser
+redefinida pelo terminal do servidor, dentro de `backend/`:
+
+```bash
+npm run admin:reset-password
+```
+
+O script solicita o e-mail de um administrador, a nova senha e a confirmação,
+sem exibir a senha, e encerra as sessões desse administrador. Ele aceita
+somente contas `ADMIN`. Não há recuperação de senha por e-mail.
+
 Endpoints de funcionários e operação:
 
 - `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`.
+- `POST /auth/password`: troca a própria senha (qualquer funcionário).
 - `POST /attendants`, `GET /attendants`, `PATCH /attendants/:id` (ADMIN).
+- `PUT /attendants/:id/password`: redefine a senha de outro funcionário (ADMIN).
 - `GET /queues/:queueId/tickets` e `POST /queues/:queueId/call-next`.
 - `POST /tickets/:ticketId/start`.
 - `POST /tickets/:ticketId/complete`.
@@ -667,7 +694,8 @@ requisições autenticadas, erros HTTP, persistência abstraída da credencial,
 restauração do ticket, cancelamento, os fluxos de entrada, consulta e abertura
 do link na interface, as ações de atendimento (chamar, iniciar, finalizar e
 registrar ausência), o cadastro do link da reunião pelo atendente, a gestão de
-atendentes e de filas pelo administrador e a atualização automática das telas. Os testes usam clientes HTTP simulados e não exigem um
+atendentes e de filas pelo administrador, a troca e a redefinição de senha dos
+funcionários e a atualização automática das telas. Os testes usam clientes HTTP simulados e não exigem um
 backend real ou tokens reais.
 
 Toda nova funcionalidade deverá possuir testes adequados ao comportamento implementado.
