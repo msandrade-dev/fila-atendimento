@@ -6,7 +6,11 @@ import type {
   UpdateAttendantRecord,
 } from '../src/modules/attendants/types.js';
 import { AttendantConflictError } from '../src/modules/attendants/errors.js';
-import type { AuthSessionRepositoryPort } from '../src/modules/auth/service.js';
+import { AttendantService } from '../src/modules/attendants/service.js';
+import {
+  AuthService,
+  type AuthSessionRepositoryPort,
+} from '../src/modules/auth/service.js';
 import type { AuthenticatedSession } from '../src/modules/auth/types.js';
 
 const FIXED_TIME = new Date('2026-12-01T12:00:00.000Z');
@@ -14,6 +18,26 @@ const FIXED_TIME = new Date('2026-12-01T12:00:00.000Z');
 export class MemoryAttendantRepository implements AttendantRepositoryPort {
   readonly records: AttendantCredentials[] = [];
   private nextId = 1;
+
+  /** Ligado pelo MemoryAuthSessionRepository para encerrar sessões. */
+  revokeSessions?: (attendantId: string, keepSessionId: string | null) => void;
+
+  async findCredentialsById(id: string): Promise<AttendantCredentials | null> {
+    return this.records.find((record) => record.id === id) ?? null;
+  }
+
+  async updatePassword(
+    id: string,
+    passwordHash: string,
+    keepSessionId: string | null,
+  ): Promise<Attendant | null> {
+    const record = this.records.find((candidate) => candidate.id === id);
+    if (!record) return null;
+    record.passwordHash = passwordHash;
+    record.updatedAt = new Date().toISOString();
+    this.revokeSessions?.(id, keepSessionId);
+    return publicAttendant(record);
+  }
 
   async findCredentialsByEmail(
     email: string,
@@ -101,7 +125,18 @@ export class MemoryAuthSessionRepository implements AuthSessionRepositoryPort {
   }> = [];
   private nextId = 1;
 
-  constructor(private readonly attendants: MemoryAttendantRepository) {}
+  constructor(private readonly attendants: MemoryAttendantRepository) {
+    attendants.revokeSessions = (attendantId, keepSessionId) => {
+      for (const session of this.sessions) {
+        if (
+          session.attendantId === attendantId &&
+          session.id !== keepSessionId
+        ) {
+          session.revokedAt ??= new Date();
+        }
+      }
+    };
+  }
 
   async createSession(
     attendantId: string,
@@ -168,5 +203,31 @@ export function publicAttendant(attendant: AttendantCredentials): Attendant {
     isActive: attendant.isActive,
     createdAt: attendant.createdAt,
     updatedAt: attendant.updatedAt,
+  };
+}
+
+/**
+ * Cria um AuthService em memória com um ADMIN autenticado, para testes que
+ * precisam chamar as rotas protegidas de filas sem gravar funcionários no banco.
+ */
+export async function createMemoryAdminAuth(): Promise<{
+  authService: AuthService;
+  adminHeaders: { authorization: string };
+}> {
+  const password = 'senha forte de teste 2026';
+  const attendants = new MemoryAttendantRepository();
+  const authService = new AuthService(
+    attendants,
+    new MemoryAuthSessionRepository(attendants),
+  );
+  await new AttendantService(attendants).provisionInitialAdmin({
+    name: 'Admin',
+    email: 'admin@example.com',
+    password,
+  });
+  const session = await authService.login('admin@example.com', password);
+  return {
+    authService,
+    adminHeaders: { authorization: `Bearer ${session.token}` },
   };
 }

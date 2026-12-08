@@ -9,6 +9,7 @@ import { QueueRepository } from '../src/modules/queues/repository.js';
 import { QueueService } from '../src/modules/queues/service.js';
 import { TicketRepository } from '../src/modules/tickets/repository.js';
 import { TicketService } from '../src/modules/tickets/service.js';
+import { createMemoryAdminAuth } from './staff-test-helpers.js';
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -43,6 +44,7 @@ test(
     let executionError: unknown;
     let executionFailed = false;
     const queueIds: string[] = [];
+    const { authService, adminHeaders } = await createMemoryAdminAuth();
 
     try {
       pool = createDatabasePool(testDatabaseUrl!, 8);
@@ -53,11 +55,13 @@ test(
         checkDatabase: async () => undefined,
         closeDatabase: async () => undefined,
         queueService: new QueueService(new QueueRepository(pool)),
+        authService,
       });
 
       const activeResponse = await queueApp.inject({
         method: 'POST',
         url: '/queues',
+        headers: adminHeaders,
         payload: { name: `Ticket ativa ${suffix}` },
       });
       assert.equal(activeResponse.statusCode, 201);
@@ -67,6 +71,7 @@ test(
       const otherResponse = await queueApp.inject({
         method: 'POST',
         url: '/queues',
+        headers: adminHeaders,
         payload: { name: `Ticket outra ${suffix}` },
       });
       assert.equal(otherResponse.statusCode, 201);
@@ -76,6 +81,7 @@ test(
       const inactiveResponse = await queueApp.inject({
         method: 'POST',
         url: '/queues',
+        headers: adminHeaders,
         payload: { name: `Ticket inativa ${suffix}`, status: 'INACTIVE' },
       });
       assert.equal(inactiveResponse.statusCode, 201);
@@ -86,6 +92,7 @@ test(
         checkDatabase: async () => undefined,
         closeDatabase: () => pool!.end().then(() => undefined),
         queueService: new QueueService(new QueueRepository(pool)),
+        authService,
         ticketService: new TicketService(
           new TicketRepository(pool),
           () => new Date('2026-12-01T15:30:00.000Z'),
@@ -292,6 +299,7 @@ test(
       const deleteResponse = await testApp.inject({
         method: 'DELETE',
         url: `/queues/${activeQueue.id}`,
+        headers: adminHeaders,
       });
       assert.equal(deleteResponse.statusCode, 409);
     } catch (error) {

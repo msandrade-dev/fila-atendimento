@@ -420,6 +420,42 @@ class AuthController {
     }
   }
 
+  /// Troca a senha do funcionário autenticado. Retorna a mensagem de erro, ou
+  /// `null` em caso de sucesso. Se a sessão deixar de ser válida, também
+  /// retorna `null`: o estado deixa de ser [AuthAuthenticated] e a interface
+  /// volta ao formulário de acesso.
+  Future<String?> changeOwnPassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    try {
+      await withAuthenticatedRequest(
+        (attendantToken) => _authRepository.changePassword(
+          attendantToken,
+          currentPassword: currentPassword,
+          newPassword: newPassword,
+        ),
+      );
+      return null;
+    } on AuthSessionUnavailableException {
+      return null;
+    } on ApiException catch (error) {
+      return switch (error.kind) {
+        ApiErrorKind.authentication => null,
+        // Senha atual incorreta, senha fraca ou igual à atual: mensagens do
+        // backend em português.
+        ApiErrorKind.validation => error.message,
+        ApiErrorKind.connection =>
+          'Não foi possível conectar à API. Verifique a conexão e tente novamente.',
+        ApiErrorKind.timeout =>
+          'A conexão excedeu o tempo limite. Tente novamente.',
+        _ => 'Não foi possível alterar a senha. Tente novamente.',
+      };
+    } on FormatException {
+      return 'A API retornou uma resposta inválida. Tente novamente.';
+    }
+  }
+
   Future<void> logout() {
     final pending = _logoutOperation;
     if (pending != null) {

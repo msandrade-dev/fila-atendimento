@@ -842,6 +842,45 @@ void main() {
       expect(find.byKey(const Key('current-meeting-link')), findsNothing);
     });
   });
+  testWidgets('lista de tickets é atualizada sozinha, sem indicador',
+      (tester) async {
+    var tickets = [_ticketJson(1, 'WAITING')];
+    final harness = _harness((request) async {
+      if (request.url.path == '/queues') {
+        return http.Response(jsonEncode([_queueJson()]), 200);
+      }
+      if (request.url.path == '/queues/$_queueId/tickets') {
+        return http.Response(jsonEncode(tickets), 200);
+      }
+      return http.Response('{}', 404);
+    });
+    addTearDown(harness.client.close);
+    await harness.authController.initialize();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OperationsPage(
+          controller: harness.operationsController,
+          authController: harness.authController,
+          autoRefreshInterval: const Duration(seconds: 5),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('1 cliente aguardando.'), findsOneWidget);
+    expect(
+      find.byKey(const Key('operational-auto-refresh-notice')),
+      findsOneWidget,
+    );
+
+    tickets = [_ticketJson(1, 'WAITING'), _ticketJson(2, 'WAITING')];
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    await tester.pump();
+
+    expect(find.text('2 clientes aguardando.'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+  });
 }
 
 /// Simula as regras do backend para as operações de atendimento.
@@ -854,6 +893,15 @@ class _FakeOperationsBackend {
   final meetingLinks = <int, String>{};
   bool forceCallNextConflict = false;
 
+  /// Como o backend real, envia o link só com o ticket chamado ou em
+  /// atendimento.
+  Map<String, dynamic> _ticket(int number, String status) => {
+        ..._ticketJson(number, status),
+        'meetingUrl': status == 'CALLED' || status == 'IN_SERVICE'
+            ? meetingLinks[number]
+            : null,
+      };
+
   Future<http.Response> respond(http.Request request) async {
     final path = request.url.path;
     if (request.method == 'GET' && path == '/queues') {
@@ -862,8 +910,7 @@ class _FakeOperationsBackend {
     if (request.method == 'GET' && path == '/queues/$_queueId/tickets') {
       return http.Response(
         jsonEncode([
-          for (final entry in statuses.entries)
-            _ticketJson(entry.key, entry.value),
+          for (final entry in statuses.entries) _ticket(entry.key, entry.value),
         ]),
         200,
       );
@@ -888,7 +935,7 @@ class _FakeOperationsBackend {
       }
       statuses[waiting] = 'CALLED';
       return http.Response(
-        jsonEncode({'ticket': _ticketJson(waiting, 'CALLED')}),
+        jsonEncode({'ticket': _ticket(waiting, 'CALLED')}),
         200,
       );
     }
@@ -910,7 +957,7 @@ class _FakeOperationsBackend {
         );
       }
       statuses[number] = next;
-      return http.Response(jsonEncode(_ticketJson(number, next)), 200);
+      return http.Response(jsonEncode(_ticket(number, next)), 200);
     }
 
     final linkMatch =

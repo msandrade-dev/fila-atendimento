@@ -1,3 +1,4 @@
+import 'package:fila_atendimento/core/refresh/periodic_refresh.dart';
 import 'package:fila_atendimento/features/auth/auth_controller.dart';
 import 'package:fila_atendimento/features/operations/models/meeting_link_model.dart';
 import 'package:fila_atendimento/features/operations/models/operational_ticket_model.dart';
@@ -11,11 +12,16 @@ class OperationsPage extends StatefulWidget {
   const OperationsPage({
     required this.controller,
     required this.authController,
+    this.autoRefreshInterval = const Duration(seconds: 10),
     super.key,
   });
 
   final OperationsController controller;
   final AuthController authController;
+
+  /// Intervalo da atualização automática dos tickets da fila selecionada.
+  /// `null` desativa a atualização automática.
+  final Duration? autoRefreshInterval;
 
   @override
   State<OperationsPage> createState() => _OperationsPageState();
@@ -23,6 +29,7 @@ class OperationsPage extends StatefulWidget {
 
 class _OperationsPageState extends State<OperationsPage> {
   bool _returnScheduled = false;
+  PeriodicRefresh? _autoRefresh;
 
   @override
   void initState() {
@@ -32,6 +39,26 @@ class _OperationsPageState extends State<OperationsPage> {
     } else {
       _scheduleReturnToAccess();
     }
+    final interval = widget.autoRefreshInterval;
+    if (interval != null) {
+      _autoRefresh = PeriodicRefresh(
+        interval: interval,
+        onTick: _refreshAutomatically,
+      )..start();
+    }
+  }
+
+  @override
+  void dispose() {
+    _autoRefresh?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _refreshAutomatically() {
+    if (widget.authController.state.value is! AuthAuthenticated) {
+      return Future<void>.value();
+    }
+    return widget.controller.refreshTickets(silent: true);
   }
 
   @override
@@ -145,6 +172,17 @@ class _OperationsPageState extends State<OperationsPage> {
             key: const Key('operational-selected-queue-title'),
             style: Theme.of(context).textTheme.titleLarge,
           ),
+          if (_autoRefresh != null &&
+              selectedQueue.status == QueueStatus.active) ...[
+            const SizedBox(height: 4),
+            Text(
+              'A lista é atualizada automaticamente.',
+              key: const Key('operational-auto-refresh-notice'),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+          ],
           if (selectedQueue.status != QueueStatus.active)
             const Padding(
               padding: EdgeInsets.only(top: 12),

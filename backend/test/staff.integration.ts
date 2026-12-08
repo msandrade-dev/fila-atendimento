@@ -374,8 +374,24 @@ test(
         headers: attendantHeaders,
       });
       assert.equal(operationalListAfterLink.statusCode, 200);
+      const linkedTicket = operationalListAfterLink
+        .json<
+          Array<{
+            id: string;
+            meetingUrl: string | null;
+            meetingUrlUpdatedAt: string | null;
+          }>
+        >()
+        .find((ticket) => ticket.id === publicTicketIds[0]);
       assert.equal(
-        JSON.stringify(operationalListAfterLink.json()).includes('meetingUrl'),
+        linkedTicket?.meetingUrl,
+        'https://meet.google.com/new-room?authuser=1',
+      );
+      assert.equal(typeof linkedTicket?.meetingUrlUpdatedAt, 'string');
+      assert.equal(
+        JSON.stringify(operationalListAfterLink.json()).includes(
+          'meetingUrlUpdatedBy',
+        ),
         false,
       );
 
@@ -394,6 +410,16 @@ test(
       assert.equal(completedMeetingTicket.statusCode, 200);
       assert.equal(completedMeetingTicket.json().meetingUrl, null);
       assert.equal(completedMeetingTicket.json().meetingUrlUpdatedAt, null);
+      assert.equal(complete.json().meetingUrl, null);
+      const operationalListAfterComplete = await testApp.inject({
+        method: 'GET',
+        url: `/queues/${queue.id}/tickets`,
+        headers: attendantHeaders,
+      });
+      const completedListTicket = operationalListAfterComplete
+        .json<Array<{ id: string; meetingUrl: string | null }>>()
+        .find((ticket) => ticket.id === publicTicketIds[0]);
+      assert.equal(completedListTicket?.meetingUrl, null);
       const completedLinkUpdate = await testApp.inject({
         method: 'PUT',
         url: `/tickets/${publicTicketIds[0]}/meeting-link`,
@@ -442,6 +468,86 @@ test(
         headers: attendantHeaders,
       });
       assert.equal(missingQueue.statusCode, 404);
+
+      // Troca e redefinição de senha com uma conta própria deste trecho.
+      const passwordAccountResponse = await testApp.inject({
+        method: 'POST',
+        url: '/attendants',
+        headers: adminHeaders,
+        payload: {
+          name: 'Conta de senha',
+          email: `password-${suffix}@example.test`,
+          password: testPassword,
+          role: 'ATTENDANT',
+        },
+      });
+      assert.equal(passwordAccountResponse.statusCode, 201);
+      const passwordAccount = passwordAccountResponse.json<{
+        id: string;
+        email: string;
+      }>();
+      attendantIds.push(passwordAccount.id);
+      const loginAs = async (password: string) => {
+        const response = await testApp.inject({
+          method: 'POST',
+          url: '/auth/login',
+          payload: { email: passwordAccount.email, password },
+        });
+        return {
+          statusCode: response.statusCode,
+          headers: {
+            authorization: `Bearer ${response.json<{ token?: string }>().token}`,
+          },
+        };
+      };
+      const meStatus = async (headers: { authorization: string }) =>
+        (await testApp.inject({ method: 'GET', url: '/auth/me', headers }))
+          .statusCode;
+      const hashOf = async () =>
+        (
+          await pool!.query<{ password_hash: string }>(
+            'SELECT password_hash FROM attendants WHERE id = $1',
+            [passwordAccount.id],
+          )
+        ).rows[0]?.password_hash;
+
+      const currentDevice = await loginAs(testPassword);
+      const otherDevice = await loginAs(testPassword);
+      const hashBefore = await hashOf();
+      const ownChange = await testApp.inject({
+        method: 'POST',
+        url: '/auth/password',
+        headers: currentDevice.headers,
+        payload: {
+          currentPassword: testPassword,
+          newPassword: 'senha trocada na integração 2026',
+        },
+      });
+      assert.equal(ownChange.statusCode, 204);
+      assert.equal(await meStatus(currentDevice.headers), 200);
+      assert.equal(await meStatus(otherDevice.headers), 401);
+      const hashAfterChange = await hashOf();
+      assert.notEqual(hashAfterChange, hashBefore);
+      assert.equal(hashAfterChange?.includes('senha trocada'), false);
+      assert.equal((await loginAs(testPassword)).statusCode, 401);
+
+      const reset = await testApp.inject({
+        method: 'PUT',
+        url: `/attendants/${passwordAccount.id}/password`,
+        headers: adminHeaders,
+        payload: { newPassword: 'senha provisória da integração' },
+      });
+      assert.equal(reset.statusCode, 204);
+      assert.equal(await meStatus(currentDevice.headers), 401);
+      assert.equal(
+        (await loginAs('senha trocada na integração 2026')).statusCode,
+        401,
+      );
+      assert.equal(
+        (await loginAs('senha provisória da integração')).statusCode,
+        200,
+      );
+      assert.equal(await meStatus(adminHeaders), 200);
 
       const deactivated = await testApp.inject({
         method: 'PATCH',

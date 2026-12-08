@@ -1,6 +1,7 @@
 import 'package:fila_atendimento/features/admin/attendant_management_controller.dart';
 import 'package:fila_atendimento/features/auth/auth_controller.dart';
 import 'package:fila_atendimento/features/auth/models/attendant_model.dart';
+import 'package:fila_atendimento/features/auth/password_form_dialog.dart';
 import 'package:fila_atendimento/theme/atendimento_smart_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -151,6 +152,7 @@ class _AttendantsPageState extends State<AttendantsPage> {
               isBusy: isSaving,
               isToggling: controller.togglingAttendantId.value == attendant.id,
               onEdit: () => _openEditDialog(attendant),
+              onResetPassword: () => _openResetPasswordDialog(attendant),
               onActiveChanged: (isActive) => _changeActive(attendant, isActive),
             ),
         ],
@@ -187,6 +189,20 @@ class _AttendantsPageState extends State<AttendantsPage> {
           name: data.name,
           email: data.email,
         ),
+      ),
+    );
+  }
+
+  Future<void> _openResetPasswordDialog(AttendantModel attendant) async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => PasswordFormDialog(
+        title: 'Redefinir senha',
+        description:
+            'Defina uma senha provisória para ${attendant.name} e informe-a pessoalmente. As sessões abertas de ${attendant.name} serão encerradas.',
+        submitLabel: 'Redefinir',
+        onSubmit: (data) =>
+            widget.controller.resetPassword(attendant, data.newPassword),
       ),
     );
   }
@@ -250,6 +266,7 @@ class _AttendantItem extends StatelessWidget {
     required this.isBusy,
     required this.isToggling,
     required this.onEdit,
+    required this.onResetPassword,
     required this.onActiveChanged,
   });
 
@@ -258,6 +275,7 @@ class _AttendantItem extends StatelessWidget {
   final bool isBusy;
   final bool isToggling;
   final VoidCallback onEdit;
+  final VoidCallback onResetPassword;
   final ValueChanged<bool> onActiveChanged;
 
   @override
@@ -305,6 +323,14 @@ class _AttendantItem extends StatelessWidget {
               onPressed: isBusy ? null : onEdit,
               icon: const Icon(Icons.edit_outlined),
             ),
+            // A própria senha é trocada em "Alterar minha senha".
+            if (!isCurrentUser)
+              IconButton(
+                key: Key('reset-password-${attendant.id}'),
+                tooltip: 'Redefinir senha',
+                onPressed: isBusy ? null : onResetPassword,
+                icon: const Icon(Icons.lock_reset),
+              ),
             if (isToggling)
               const Padding(
                 padding: EdgeInsets.symmetric(horizontal: 16),

@@ -46,9 +46,31 @@ class OperationalTicketModel {
   final String? completedByAttendantId;
   final String? noShowByAttendantId;
 
-  /// Link de reunião do ticket. A consulta operacional atual do backend não
-  /// envia este campo; quando ausente, o valor é `null`.
+  /// Link de reunião do ticket. O backend só o envia enquanto o ticket está
+  /// chamado ou em atendimento; nos demais casos, o valor é `null`.
   final String? meetingUrl;
+
+  /// Cópia do ticket com outro link de reunião.
+  OperationalTicketModel withMeetingUrl(String? value) {
+    return OperationalTicketModel(
+      id: id,
+      queueId: queueId,
+      customerName: customerName,
+      ticketNumber: ticketNumber,
+      serviceDate: serviceDate,
+      status: status,
+      createdAt: createdAt,
+      calledAt: calledAt,
+      startedAt: startedAt,
+      completedAt: completedAt,
+      noShowAt: noShowAt,
+      calledByAttendantId: calledByAttendantId,
+      startedByAttendantId: startedByAttendantId,
+      completedByAttendantId: completedByAttendantId,
+      noShowByAttendantId: noShowByAttendantId,
+      meetingUrl: value,
+    );
+  }
 
   factory OperationalTicketModel.fromJson(Map<String, dynamic> json) {
     return OperationalTicketModel(
